@@ -22,7 +22,7 @@
 						type="button"
 						aria-label="Previous"
 						class="cursor-pointer text-[#2e2e2e] disabled:cursor-not-allowed disabled:opacity-50"
-						onclick={previous}
+						onclick={onPreviousClick}
 						disabled={$player.index <= 0}
 					>
 						<SkipBack size={24} aria-hidden="true" />
@@ -32,7 +32,7 @@
 						type="button"
 						aria-label={$player.playing ? 'Pause' : 'Play'}
 						class="cursor-pointer text-brand disabled:cursor-not-allowed disabled:opacity-50"
-						onclick={togglePlaying}
+						onclick={onPlayPauseClick}
 					>
 						{#if $player.playing}
 							<CirclePause size={48} aria-hidden="true" />
@@ -45,7 +45,7 @@
 						type="button"
 						aria-label="Next"
 						class="cursor-pointer text-[#2e2e2e] disabled:cursor-not-allowed disabled:opacity-50"
-						onclick={next}
+						onclick={onNextClick}
 						disabled={$player.index >= $player.queue.length - 1 && !$player.random}
 					>
 						<SkipForward size={24} aria-hidden="true" />
@@ -76,7 +76,7 @@
 						type="button"
 						aria-label="Toggle random"
 						class="cursor-pointer {$player.random ? 'text-brand' : 'text-[#2e2e2e]'}"
-						onclick={toggleRandom}
+						onclick={onToggleRandom}
 					>
 						<Shuffle size={20} aria-hidden="true" />
 					</button>
@@ -84,7 +84,7 @@
 						type="button"
 						aria-label="Toggle repeat"
 						class="cursor-pointer {$player.repeat ? 'text-brand' : 'text-[#2e2e2e]'}"
-						onclick={toggleRepeat}
+						onclick={onToggleRepeat}
 					>
 						<Repeat size={20} aria-hidden="true" />
 					</button>
@@ -97,9 +97,9 @@
 			preload="auto"
 			ontimeupdate={syncTiming}
 			onloadedmetadata={syncTiming}
-			onplay={() => setPlaying(true)}
+			onplay={onAudioPlay}
 			onpause={() => setPlaying(false)}
-			onended={() => (!$player.repeat ? next() : undefined)}
+			onended={onAudioEnded}
 		></audio>
 	</div>
 {/if}
@@ -117,12 +117,25 @@ import {
 	toggleRepeat
 } from '../stores/audio.js'
 import { canPlayOpus, toOpusUrl } from './audio-url.js'
+import {
+	trackAudioOpusFallback,
+	trackAudioPlaybackCompleted,
+	trackAudioPlaybackStarted,
+	trackAudioPlayerPlayPause,
+	trackAudioPlayerRepeatChange,
+	trackAudioPlayerSeek,
+	trackAudioPlayerShuffleChange,
+	trackAudioPlayerSkip
+} from './analytics/events.js'
 
 let { streamDefault = 'auto' } = $props()
 
 /** @type {HTMLAudioElement | null} */
 let audio = null
 let sessionOpusDisabled = false
+/** @type {'opus' | 'mp3'} */
+let activeAudioFormat = 'mp3'
+let startedTrackKey = ''
 
 const current = $derived($player.queue[$player.index])
 
@@ -140,13 +153,105 @@ const syncTiming = () => {
 	setTiming(audio.currentTime || 0, audio.duration || 0)
 }
 
+const onPlayPauseClick = () => {
+	trackAudioPlayerPlayPause({
+		playing: $player.playing,
+		qariId: current?.qariId,
+		qariName: current?.qariName,
+		surahId: current?.surahId,
+		surahName: current?.surahTitle,
+		currentTimeSec: $player.currentTime,
+		durationSec: $player.duration
+	})
+	togglePlaying()
+}
+
+const onPreviousClick = () => {
+	trackAudioPlayerSkip({
+		direction: 'previous',
+		qariId: current?.qariId,
+		surahId: current?.surahId
+	})
+	previous()
+}
+
+const onNextClick = () => {
+	trackAudioPlayerSkip({
+		direction: 'next',
+		qariId: current?.qariId,
+		surahId: current?.surahId,
+		random: $player.random
+	})
+	next()
+}
+
+const onToggleRandom = () => {
+	const currentValue = $player.random
+	trackAudioPlayerShuffleChange({
+		currentValue,
+		newValue: !currentValue,
+		qariId: current?.qariId,
+		surahId: current?.surahId
+	})
+	toggleRandom()
+}
+
+const onToggleRepeat = () => {
+	const currentValue = $player.repeat
+	trackAudioPlayerRepeatChange({
+		currentValue,
+		newValue: !currentValue,
+		qariId: current?.qariId,
+		surahId: current?.surahId
+	})
+	toggleRepeat()
+}
+
 /** @param {MouseEvent} e */
 const onTrackClick = (e) => {
 	if (!audio?.duration) return
 	const rect = /** @type {HTMLElement} */ (e.currentTarget).getBoundingClientRect()
 	const pct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
-	audio.currentTime = pct * audio.duration
+	const positionSec = pct * audio.duration
+	audio.currentTime = positionSec
 	syncTiming()
+	trackAudioPlayerSeek({
+		qariId: current?.qariId,
+		surahId: current?.surahId,
+		progressPercent: pct * 100,
+		positionSec,
+		durationSec: audio.duration
+	})
+}
+
+const onAudioPlay = () => {
+	setPlaying(true)
+	if (current && startedTrackKey !== current.key) {
+		startedTrackKey = current.key
+		trackAudioPlaybackStarted({
+			qariId: current.qariId,
+			qariName: current.qariName,
+			surahId: current.surahId,
+			surahName: current.surahTitle,
+			audioFormat: activeAudioFormat,
+			streamDefault
+		})
+	}
+}
+
+const onAudioEnded = () => {
+	if (current) {
+		trackAudioPlaybackCompleted({
+			qariId: current.qariId,
+			qariName: current.qariName,
+			surahId: current.surahId,
+			surahName: current.surahTitle,
+			durationSec: audio?.duration || $player.duration,
+			audioFormat: activeAudioFormat,
+			repeat: $player.repeat
+		})
+	}
+	if (!$player.repeat) next()
 }
 
 const pickSrc = (mp3Src) => {
@@ -167,6 +272,8 @@ const attachAudio = (node) => {
 	let lastRepeat = false
 	let lastMp3Src = ''
 	let lastUsedOpus = false
+	/** @type {{ qariId?: number, surahId?: number } | null} */
+	let lastTrack = null
 
 	const safePlay = () => {
 		// Avoid unhandled promise rejections in browsers that gate autoplay.
@@ -178,6 +285,12 @@ const attachAudio = (node) => {
 		if (!lastUsedOpus || !lastMp3Src) return
 		sessionOpusDisabled = true
 		lastUsedOpus = false
+		activeAudioFormat = 'mp3'
+		trackAudioOpusFallback({
+			qariId: lastTrack?.qariId,
+			surahId: lastTrack?.surahId,
+			streamDefault
+		})
 		node.src = lastMp3Src
 		node.currentTime = 0
 		if (lastPlaying) safePlay()
@@ -190,9 +303,12 @@ const attachAudio = (node) => {
 		if (!track) return
 
 		if (track.key !== lastKey) {
+			lastTrack = track
 			lastMp3Src = track.src
 			const nextSrc = pickSrc(track.src)
 			lastUsedOpus = nextSrc !== track.src
+			activeAudioFormat = lastUsedOpus ? 'opus' : 'mp3'
+			startedTrackKey = ''
 			node.src = nextSrc
 			node.currentTime = 0
 			lastKey = track.key

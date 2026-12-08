@@ -1,0 +1,380 @@
+import { logButtonClick, logEvent, logValueChange } from './ga4.js'
+
+/**
+ * Single source of truth for QuranicAudio GA4 event names.
+ * Every name must remain snake_case and <= 40 characters (GA4 limit).
+ */
+export const ANALYTICS_EVENTS = Object.freeze({
+	NAV_HOME_CLICKED: 'nav_home_clicked',
+	NAV_ABOUT_CLICKED: 'nav_about_clicked',
+	NAV_CONTACT_US_CLICKED: 'nav_contact_us_clicked',
+	NAV_QURAN_COM_CLICKED: 'nav_quran_com_clicked',
+	APP_STORE_BADGE_CLICKED: 'app_store_badge_clicked',
+
+	SECTION_TAB_CLICKED: 'section_tab_clicked',
+	QARI_SELECTED: 'qari_selected',
+	SCROLL_TO_TOP_CLICKED: 'scroll_to_top_clicked',
+
+	SURAH_PLAY_CLICKED: 'surah_play_clicked',
+	QARI_SHUFFLE_PLAY_CLICKED: 'qari_shuffle_play_clicked',
+	RELATED_RECITATIONS_TOGGLED: 'related_recitations_toggled',
+	RELATED_RECITER_CLICKED: 'related_reciter_clicked',
+	QARI_DESCRIPTION_LINK_CLICKED: 'qari_description_link_clicked',
+	SURAH_OTHER_QARIS_CLICKED: 'surah_other_qaris_clicked',
+	SURAH_READ_CLICKED: 'surah_read_clicked',
+	SURAH_QARI_LINK_CLICKED: 'surah_qari_link_clicked',
+	AUDIO_DOWNLOAD_CLICKED: 'audio_download_clicked',
+
+	AUDIO_PLAYER_PLAY_CLICKED: 'audio_player_play_clicked',
+	AUDIO_PLAYER_PAUSE_CLICKED: 'audio_player_pause_clicked',
+	AUDIO_PLAYER_PREVIOUS_CLICKED: 'audio_player_previous_clicked',
+	AUDIO_PLAYER_NEXT_CLICKED: 'audio_player_next_clicked',
+	AUDIO_PLAYER_SEEK: 'audio_player_seek',
+	AUDIO_PLAYER_SHUFFLE_CHANGE: 'audio_player_shuffle_change',
+	AUDIO_PLAYER_REPEAT_CHANGE: 'audio_player_repeat_change',
+
+	AUDIO_PLAYBACK_STARTED: 'audio_playback_started',
+	AUDIO_PLAYBACK_COMPLETED: 'audio_playback_completed',
+	AUDIO_OPUS_FALLBACK_MP3: 'audio_opus_fallback_mp3',
+
+	ABOUT_EXTERNAL_LINK_CLICKED: 'about_external_link_clicked',
+	ERROR_PAGE_VIEWED: 'error_page_viewed',
+	ERROR_GO_HOME_CLICKED: 'error_go_home_clicked'
+})
+
+/**
+ * Safely extract host from an absolute or relative URL.
+ *
+ * @param {string} href
+ * @returns {string}
+ */
+export const getDestinationHost = (href) => {
+	if (!href) return ''
+	try {
+		const base = typeof window !== 'undefined' ? window.location.origin : 'https://quranicaudio.com'
+		return new URL(href, base).host
+	} catch {
+		return ''
+	}
+}
+
+/**
+ * @param {'home' | 'about' | 'contact_us' | 'quran_com'} item
+ * @param {string} fromPath
+ */
+export const trackNavClick = (item, fromPath) => {
+	const map = {
+		home: ANALYTICS_EVENTS.NAV_HOME_CLICKED,
+		about: ANALYTICS_EVENTS.NAV_ABOUT_CLICKED,
+		contact_us: ANALYTICS_EVENTS.NAV_CONTACT_US_CLICKED,
+		quran_com: ANALYTICS_EVENTS.NAV_QURAN_COM_CLICKED
+	}
+	logButtonClick(map[item], { from_path: fromPath })
+}
+
+/**
+ * @param {'apple_app_store' | 'google_play'} store
+ * @param {string} placement
+ */
+export const trackAppStoreBadgeClick = (store, placement) => {
+	logButtonClick(ANALYTICS_EVENTS.APP_STORE_BADGE_CLICKED, { store, placement })
+}
+
+/**
+ * @param {{ sectionId: number, sectionName: string, previousSectionId: number }} params
+ */
+export const trackSectionTabClick = ({ sectionId, sectionName, previousSectionId }) => {
+	logButtonClick(ANALYTICS_EVENTS.SECTION_TAB_CLICKED, {
+		section_id: sectionId,
+		section_name: sectionName,
+		previous_section_id: previousSectionId
+	})
+}
+
+/**
+ * @param {{ qariId: number, qariName: string, sectionId: number, group: string }} params
+ */
+export const trackQariSelected = ({ qariId, qariName, sectionId, group }) => {
+	logEvent(ANALYTICS_EVENTS.QARI_SELECTED, {
+		qari_id: qariId,
+		qari_name: qariName,
+		section_id: sectionId,
+		group
+	})
+}
+
+/**
+ * @param {number} sectionId
+ */
+export const trackScrollToTop = (sectionId) => {
+	logButtonClick(ANALYTICS_EVENTS.SCROLL_TO_TOP_CLICKED, { section_id: sectionId })
+}
+
+/**
+ * @param {{ qariId?: number, qariName?: string, surahId?: number, surahName?: string, source: 'qari_page' | 'surah_page' }} params
+ */
+export const trackSurahPlayClick = ({ qariId, qariName, surahId, surahName, source }) => {
+	logButtonClick(ANALYTICS_EVENTS.SURAH_PLAY_CLICKED, {
+		qari_id: qariId,
+		qari_name: qariName,
+		surah_id: surahId,
+		surah_name: surahName,
+		source
+	})
+}
+
+/**
+ * @param {{ qariId?: number, qariName?: string, enabled: boolean }} params
+ */
+export const trackQariShufflePlay = ({ qariId, qariName, enabled }) => {
+	logButtonClick(ANALYTICS_EVENTS.QARI_SHUFFLE_PLAY_CLICKED, {
+		qari_id: qariId,
+		qari_name: qariName,
+		enabled
+	})
+}
+
+/**
+ * @param {{ qariId?: number, open: boolean, relatedCount: number }} params
+ */
+export const trackRelatedRecitationsToggle = ({ qariId, open, relatedCount }) => {
+	logEvent(ANALYTICS_EVENTS.RELATED_RECITATIONS_TOGGLED, {
+		qari_id: qariId,
+		open,
+		related_count: relatedCount
+	})
+}
+
+/**
+ * @param {{ fromQariId?: number, toQariId: number, toQariName: string }} params
+ */
+export const trackRelatedReciterClick = ({ fromQariId, toQariId, toQariName }) => {
+	logButtonClick(ANALYTICS_EVENTS.RELATED_RECITER_CLICKED, {
+		from_qari_id: fromQariId,
+		to_qari_id: toQariId,
+		to_qari_name: toQariName
+	})
+}
+
+/**
+ * @param {{ qariId?: number, href: string }} params
+ */
+export const trackQariDescriptionLinkClick = ({ qariId, href }) => {
+	logButtonClick(ANALYTICS_EVENTS.QARI_DESCRIPTION_LINK_CLICKED, {
+		qari_id: qariId,
+		destination_host: getDestinationHost(href),
+		is_external: !href.startsWith('/')
+	})
+}
+
+/**
+ * @param {{ qariId?: number, surahId?: number }} params
+ */
+export const trackSurahOtherQarisClick = ({ qariId, surahId }) => {
+	logButtonClick(ANALYTICS_EVENTS.SURAH_OTHER_QARIS_CLICKED, {
+		qari_id: qariId,
+		surah_id: surahId
+	})
+}
+
+/**
+ * @param {{ qariId?: number, surahId?: number, source: 'qari_page' | 'surah_page' }} params
+ */
+export const trackSurahReadClick = ({ qariId, surahId, source }) => {
+	logButtonClick(ANALYTICS_EVENTS.SURAH_READ_CLICKED, {
+		qari_id: qariId,
+		surah_id: surahId,
+		source
+	})
+}
+
+/**
+ * @param {{ surahId: number, qariId: number, qariName: string }} params
+ */
+export const trackSurahQariLinkClick = ({ surahId, qariId, qariName }) => {
+	logButtonClick(ANALYTICS_EVENTS.SURAH_QARI_LINK_CLICKED, {
+		surah_id: surahId,
+		qari_id: qariId,
+		qari_name: qariName
+	})
+}
+
+/**
+ * @param {{ qariId?: number, qariName?: string, surahId?: number, surahName?: string, source: 'qari_page' | 'surah_page' | 'download_page' | 'stream_page' }} params
+ */
+export const trackAudioDownloadClick = ({ qariId, qariName, surahId, surahName, source }) => {
+	logButtonClick(ANALYTICS_EVENTS.AUDIO_DOWNLOAD_CLICKED, {
+		qari_id: qariId,
+		qari_name: qariName,
+		surah_id: surahId,
+		surah_name: surahName,
+		source
+	})
+}
+
+/**
+ * @param {{ playing: boolean, qariId?: number, qariName?: string, surahId?: number, surahName?: string, currentTimeSec?: number, durationSec?: number }} params
+ */
+export const trackAudioPlayerPlayPause = ({
+	playing,
+	qariId,
+	qariName,
+	surahId,
+	surahName,
+	currentTimeSec,
+	durationSec
+}) => {
+	if (playing) {
+		logButtonClick(ANALYTICS_EVENTS.AUDIO_PLAYER_PAUSE_CLICKED, {
+			qari_id: qariId,
+			qari_name: qariName,
+			surah_id: surahId,
+			surah_name: surahName,
+			current_time_sec: currentTimeSec !== undefined ? Math.round(currentTimeSec) : undefined,
+			duration_sec: durationSec !== undefined ? Math.round(durationSec) : undefined
+		})
+	} else {
+		logButtonClick(ANALYTICS_EVENTS.AUDIO_PLAYER_PLAY_CLICKED, {
+			qari_id: qariId,
+			qari_name: qariName,
+			surah_id: surahId,
+			surah_name: surahName
+		})
+	}
+}
+
+/**
+ * @param {{ direction: 'previous' | 'next', qariId?: number, surahId?: number, random?: boolean }} params
+ */
+export const trackAudioPlayerSkip = ({ direction, qariId, surahId, random }) => {
+	const name =
+		direction === 'previous'
+			? ANALYTICS_EVENTS.AUDIO_PLAYER_PREVIOUS_CLICKED
+			: ANALYTICS_EVENTS.AUDIO_PLAYER_NEXT_CLICKED
+	logButtonClick(name, {
+		qari_id: qariId,
+		surah_id: surahId,
+		...(direction === 'next' && random !== undefined ? { random } : {})
+	})
+}
+
+/**
+ * @param {{ qariId?: number, surahId?: number, progressPercent: number, positionSec: number, durationSec: number }} params
+ */
+export const trackAudioPlayerSeek = ({
+	qariId,
+	surahId,
+	progressPercent,
+	positionSec,
+	durationSec
+}) => {
+	logEvent(ANALYTICS_EVENTS.AUDIO_PLAYER_SEEK, {
+		qari_id: qariId,
+		surah_id: surahId,
+		progress_percent: Math.round(progressPercent),
+		position_sec: Math.round(positionSec),
+		duration_sec: Math.round(durationSec)
+	})
+}
+
+/**
+ * @param {{ currentValue: boolean, newValue: boolean, qariId?: number, surahId?: number }} params
+ */
+export const trackAudioPlayerShuffleChange = ({ currentValue, newValue, qariId, surahId }) => {
+	logValueChange(ANALYTICS_EVENTS.AUDIO_PLAYER_SHUFFLE_CHANGE, currentValue, newValue, {
+		qari_id: qariId,
+		surah_id: surahId
+	})
+}
+
+/**
+ * @param {{ currentValue: boolean, newValue: boolean, qariId?: number, surahId?: number }} params
+ */
+export const trackAudioPlayerRepeatChange = ({ currentValue, newValue, qariId, surahId }) => {
+	logValueChange(ANALYTICS_EVENTS.AUDIO_PLAYER_REPEAT_CHANGE, currentValue, newValue, {
+		qari_id: qariId,
+		surah_id: surahId
+	})
+}
+
+/**
+ * @param {{ qariId?: number, qariName?: string, surahId?: number, surahName?: string, audioFormat: 'opus' | 'mp3', streamDefault: string }} params
+ */
+export const trackAudioPlaybackStarted = ({
+	qariId,
+	qariName,
+	surahId,
+	surahName,
+	audioFormat,
+	streamDefault
+}) => {
+	logEvent(ANALYTICS_EVENTS.AUDIO_PLAYBACK_STARTED, {
+		qari_id: qariId,
+		qari_name: qariName,
+		surah_id: surahId,
+		surah_name: surahName,
+		audio_format: audioFormat,
+		stream_default: streamDefault
+	})
+}
+
+/**
+ * @param {{ qariId?: number, qariName?: string, surahId?: number, surahName?: string, durationSec?: number, audioFormat: 'opus' | 'mp3', repeat: boolean }} params
+ */
+export const trackAudioPlaybackCompleted = ({
+	qariId,
+	qariName,
+	surahId,
+	surahName,
+	durationSec,
+	audioFormat,
+	repeat
+}) => {
+	logEvent(ANALYTICS_EVENTS.AUDIO_PLAYBACK_COMPLETED, {
+		qari_id: qariId,
+		qari_name: qariName,
+		surah_id: surahId,
+		surah_name: surahName,
+		duration_sec: durationSec !== undefined ? Math.round(durationSec) : undefined,
+		audio_format: audioFormat,
+		repeat
+	})
+}
+
+/**
+ * @param {{ qariId?: number, surahId?: number, streamDefault: string }} params
+ */
+export const trackAudioOpusFallback = ({ qariId, surahId, streamDefault }) => {
+	logEvent(ANALYTICS_EVENTS.AUDIO_OPUS_FALLBACK_MP3, {
+		qari_id: qariId,
+		surah_id: surahId,
+		stream_default: streamDefault
+	})
+}
+
+/**
+ * @param {{ linkName: string, href: string }} params
+ */
+export const trackAboutExternalLinkClick = ({ linkName, href }) => {
+	logButtonClick(ANALYTICS_EVENTS.ABOUT_EXTERNAL_LINK_CLICKED, {
+		link_name: linkName,
+		destination_host: getDestinationHost(href)
+	})
+}
+
+/**
+ * @param {{ status: number, pagePath: string }} params
+ */
+export const trackErrorPageViewed = ({ status, pagePath }) => {
+	logEvent(ANALYTICS_EVENTS.ERROR_PAGE_VIEWED, {
+		status,
+		page_path: pagePath
+	})
+}
+
+/**
+ * @param {number} status
+ */
+export const trackErrorGoHomeClick = (status) => {
+	logButtonClick(ANALYTICS_EVENTS.ERROR_GO_HOME_CLICKED, { status })
+}

@@ -17,6 +17,11 @@
 							{...{
 	href: p.href.startsWith('/') ? resolve(/** @type {any} */ (p.href)) : p.href
 }}
+							onclick={() =>
+	trackQariDescriptionLinkClick({
+		qariId: data.qari?.id ?? data.id,
+		href: p.href
+	})}
 						>
 							{p.text}
 						</a>
@@ -46,7 +51,7 @@
 				class="mt-[14px] ml-[10px] inline-flex items-center rounded-full border border-[#e7e7e7] bg-transparent
 					px-[18px] py-[8px] text-[14px] text-white hover:bg-[rgba(255,255,255,0.12)]"
 				type="button"
-				onclick={() => (relatedOpen = !relatedOpen)}
+				onclick={toggleRelated}
 			>
 				<Network size={18} class="relative top-[1px] pr-[8px]" aria-hidden="true" />
 				<span>Other Recitations</span>
@@ -58,8 +63,15 @@
 			>
 				{#each data.related as r (r.id)}
 					<li class="inline pr-[5px]">
-						<a class="text-white underline" href={resolve('/quran/[id]', { id: String(r.id) })}
-							>{r.name}</a
+						<a
+							class="text-white underline"
+							href={resolve('/quran/[id]', { id: String(r.id) })}
+							onclick={() =>
+	trackRelatedReciterClick({
+		fromQariId: data.qari?.id ?? data.id,
+		toQariId: r.id,
+		toQariName: r.name
+	})}>{r.name}</a
 						>
 					</li>
 				{/each}
@@ -131,6 +143,11 @@
 								<a
 									class="{pillBase} {isActive(t) ? 'visible' : ''} pointer-events-auto"
 									href={resolve('/')}
+									onclick={() =>
+	trackSurahOtherQarisClick({
+		qariId: t.qariId,
+		surahId: t.surahId
+	})}
 								>
 									<Users
 										size={16}
@@ -144,6 +161,12 @@
 									{...{ href: t.readHref }}
 									target="_blank"
 									rel="noreferrer"
+									onclick={() =>
+	trackSurahReadClick({
+		qariId: t.qariId,
+		surahId: t.surahId,
+		source: 'qari_page'
+	})}
 								>
 									<Book
 										size={16}
@@ -157,6 +180,14 @@
 									{...{ href: t.downloadHref }}
 									target="_blank"
 									rel="noreferrer"
+									onclick={() =>
+	trackAudioDownloadClick({
+		qariId: t.qariId,
+		qariName: t.qariName,
+		surahId: t.surahId,
+		surahName: t.surahTitle,
+		source: 'qari_page'
+	})}
 								>
 									<Download
 										size={16}
@@ -203,6 +234,16 @@
 import { Book, CirclePlay, Download, Network, Shuffle, Square, Users } from '@lucide/svelte'
 import { player, setQueue, toggleRandom } from '../../../stores/audio.js'
 import { resolve } from '$app/paths'
+import {
+	trackAudioDownloadClick,
+	trackQariDescriptionLinkClick,
+	trackQariShufflePlay,
+	trackRelatedRecitationsToggle,
+	trackRelatedReciterClick,
+	trackSurahOtherQarisClick,
+	trackSurahPlayClick,
+	trackSurahReadClick
+} from '$lib/analytics/events.js'
 
 let { data } = $props()
 
@@ -317,7 +358,23 @@ const formatSeconds = (seconds) => {
 	return h ? `${pad2(h)}:${pad2(m)}:${pad2(s)}` : `${pad2(m)}:${pad2(s)}`
 }
 
+const toggleRelated = () => {
+	relatedOpen = !relatedOpen
+	trackRelatedRecitationsToggle({
+		qariId: data.qari?.id ?? data.id,
+		open: relatedOpen,
+		relatedCount: data.related?.length ?? 0
+	})
+}
+
 const toggleShuffle = () => {
+	const nextEnabled = !$player.random
+	trackQariShufflePlay({
+		qariId: data.qari?.id ?? data.id,
+		qariName: data.qari?.name,
+		enabled: nextEnabled
+	})
+
 	if ($player.random) {
 		toggleRandom()
 		return
@@ -328,5 +385,16 @@ const toggleShuffle = () => {
 	if (queue[index]) setQueue(flatQueue, queue[index].startIndex, true)
 }
 
-const play = (index) => setQueue(flatQueue, queue[index].startIndex, true)
+const play = (index) => {
+	const track = queue[index]
+	if (!track) return
+	trackSurahPlayClick({
+		qariId: track.qariId,
+		qariName: track.qariName,
+		surahId: track.surahId,
+		surahName: track.surahTitle,
+		source: 'qari_page'
+	})
+	setQueue(flatQueue, track.startIndex, true)
+}
 </script>

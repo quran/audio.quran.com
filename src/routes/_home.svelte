@@ -9,12 +9,24 @@
 				{#if s.id === 1}
 					<a
 						class="block border-b-2 bg-transparent px-[15px] py-[25px] text-[16px] text-brand no-underline {s.id === section ? 'border-b-brand' : 'border-b-[#f0f0f0]'}"
-						href={resolve('/')}>{s.name}</a
+						href={resolve('/')}
+						onclick={() =>
+	trackSectionTabClick({
+		sectionId: s.id,
+		sectionName: s.name,
+		previousSectionId: section
+	})}>{s.name}</a
 					>
 				{:else}
 					<a
 						class="block border-b-2 bg-transparent px-[15px] py-[25px] text-[16px] text-brand no-underline {s.id === section ? 'border-b-brand' : 'border-b-[#f0f0f0]'}"
-						href={resolve('/section/[section]', { section: String(s.id) })}>{s.name}</a
+						href={resolve('/section/[section]', { section: String(s.id) })}
+						onclick={() =>
+	trackSectionTabClick({
+		sectionId: s.id,
+		sectionName: s.name,
+		previousSectionId: section
+	})}>{s.name}</a
 					>
 				{/if}
 			</li>
@@ -41,7 +53,14 @@
 							>
 								<a
 									class="block cursor-pointer pt-[20px] pb-[15px] pl-[20px] text-[#2e2e2e] no-underline hover:bg-[#f7f7f7] md:py-[15px]"
-									href={resolve('/quran/[id]', { id: String(q.id) })}>{q.name}</a
+									href={resolve('/quran/[id]', { id: String(q.id) })}
+									onclick={() =>
+	trackQariSelected({
+		qariId: q.id,
+		qariName: q.name,
+		sectionId: section,
+		group: 'Makkah'
+	})}>{q.name}</a
 								>
 							</li>
 						{/each}
@@ -60,7 +79,14 @@
 							>
 								<a
 									class="block cursor-pointer pt-[20px] pb-[15px] pl-[20px] text-[#2e2e2e] no-underline hover:bg-[#f7f7f7] md:py-[15px]"
-									href={resolve('/quran/[id]', { id: String(q.id) })}>{q.name}</a
+									href={resolve('/quran/[id]', { id: String(q.id) })}
+									onclick={() =>
+	trackQariSelected({
+		qariId: q.id,
+		qariName: q.name,
+		sectionId: section,
+		group: 'Madinah'
+	})}>{q.name}</a
 								>
 							</li>
 						{/each}
@@ -83,7 +109,14 @@
 								>
 									<a
 										class="block cursor-pointer pt-[20px] pb-[15px] pl-[20px] text-[#2e2e2e] no-underline hover:bg-[#f7f7f7] md:py-[15px]"
-										href={resolve('/quran/[id]', { id: String(q.id) })}>{q.name}</a
+										href={resolve('/quran/[id]', { id: String(q.id) })}
+										onclick={() =>
+	trackQariSelected({
+		qariId: q.id,
+		qariName: q.name,
+		sectionId: section,
+		group: g.letter
+	})}>{q.name}</a
 									>
 								</li>
 							{/each}
@@ -96,7 +129,10 @@
 		<button
 			type="button"
 			class="float-right mr-[10px] w-full cursor-pointer pt-[30px] text-center text-[20px] hover:underline md:text-[15px]"
-			onclick={() => window.scrollTo(0, 0)}
+			onclick={() => {
+	trackScrollToTop(section)
+	window.scrollTo(0, 0)
+}}
 		>
 			Go to the top <ChevronUp size={18} class="ml-[4px] inline-block" aria-hidden="true" />
 		</button>
@@ -107,6 +143,7 @@
 import BrandHeader from '$lib/BrandHeader.svelte'
 import { ChevronUp } from '@lucide/svelte'
 import { resolve } from '$app/paths'
+import { trackQariSelected, trackScrollToTop, trackSectionTabClick } from '$lib/analytics/events.js'
 
 let { sections, qaris, section } = $props()
 

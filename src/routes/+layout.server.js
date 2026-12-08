@@ -1,5 +1,8 @@
+import { safeLoadAnalyticsConfig } from '$lib/server/analytics-config.js'
+
 const API_ORIGIN = process.env.API_ORIGIN
 const api = (path) => (API_ORIGIN ? new URL(`/api${path}`, API_ORIGIN) : `/api${path}`)
+const analyticsConfig = safeLoadAnalyticsConfig()
 
 const normalize = (value, allowed, fallback) => {
 	const v = String(value ?? '')
@@ -22,7 +25,8 @@ export async function load({ fetch }) {
 	const config = {
 		audio: {
 			streamDefault: normalize(process.env.AUDIO_STREAM_DEFAULT, ['auto', 'opus', 'mp3'], 'auto')
-		}
+		},
+		analytics: analyticsConfig
 	}
 
 	return { sections, qaris, surahs, config }
