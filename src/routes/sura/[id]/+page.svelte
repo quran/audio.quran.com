@@ -11,6 +11,11 @@
 			{...{ href: readHref }}
 			target="_blank"
 			rel="noreferrer"
+			onclick={() =>
+	trackSurahReadClick({
+		surahId: data.surah.id,
+		source: 'surah_page'
+	})}
 		>
 			<Book size={18} class="relative top-[1px] pr-[8px]" aria-hidden="true" />
 			<span>Read</span>
@@ -53,6 +58,12 @@
 							<a
 								class="pointer-events-auto inline no-underline"
 								href={resolve('/quran/[id]', { id: String(q.id) })}
+								onclick={() =>
+	trackSurahQariLinkClick({
+		surahId: data.surah.id,
+		qariId: q.id,
+		qariName: q.name
+	})}
 							>
 								{q.name}
 							</a>
@@ -63,6 +74,14 @@
 							{...{ href: t.downloadHref }}
 							target="_blank"
 							rel="noreferrer"
+							onclick={() =>
+	trackAudioDownloadClick({
+		qariId: t.qariId,
+		qariName: t.qariName,
+		surahId: t.surahId,
+		surahName: t.surahTitle,
+		source: 'surah_page'
+	})}
 						>
 							<Download
 								size={16}
@@ -82,6 +101,12 @@
 import { Book, CirclePlay, Download } from '@lucide/svelte'
 import { resolve } from '$app/paths'
 import { player, setQueue } from '../../../stores/audio.js'
+import {
+	trackAudioDownloadClick,
+	trackSurahPlayClick,
+	trackSurahQariLinkClick,
+	trackSurahReadClick
+} from '$lib/analytics/events.js'
 
 let { data } = $props()
 
@@ -110,5 +135,16 @@ const queue = $derived(
 )
 
 const isActive = (track) => $player.queue[$player.index]?.key === track.key
-const play = (index) => setQueue(queue, index, true)
+const play = (index) => {
+	const track = queue[index]
+	if (!track) return
+	trackSurahPlayClick({
+		qariId: track.qariId,
+		qariName: track.qariName,
+		surahId: track.surahId,
+		surahName: track.surahTitle,
+		source: 'surah_page'
+	})
+	setQueue(queue, index, true)
+}
 </script>

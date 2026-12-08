@@ -51,3 +51,13 @@ Defaults:
 
 - Streaming: prefers Opus when supported (`auto`), otherwise MP3
 - Downloads: MP3
+
+## Analytics Configuration
+
+GA4 analytics is disabled by default and configured via runtime environment variables:
+
+- `ANALYTICS_ENABLED`: `false` (default) or `true`
+- `GA_MEASUREMENT_ID`: GA4 Measurement ID (`G-...`), required when `ANALYTICS_ENABLED=true`
+- `ANALYTICS_DEBUG`: `false` (default) or `true` (enables GA4 DebugView)
+
+See [docs/analytics.md](docs/analytics.md) for the non-blocking loading design, full event catalog, and BigQuery export details.

@@ -1,0 +1,131 @@
+# QuranicAudio Analytics (GA4)
+
+`audio.quran.com` uses a **single-property, non-blocking GA4 setup** (modeled after Quran ID in `quran.com-users-backend`) that records both `page_view` and all user interaction events via deferred `gtag.js` without bundling the Firebase Web SDK.
+
+## GA4 Property & BigQuery Pipeline
+
+| Setting                             | Value                                                                             |
+| ----------------------------------- | --------------------------------------------------------------------------------- |
+| GA Account                          | `QuranicAudio` (`419322669`)                                                      |
+| GA4 Property                        | `QuranAudio website` (`568248359`)                                                |
+| Web Data Stream                     | `QuranAudio website` (`https://quranicaudio.com`, Stream ID `16503327853`)        |
+| Measurement ID                      | `G-5RR310N97F`                                                                    |
+| Enhanced Measurement History Events | Disabled (SPA `page_view`s are sent explicitly on SvelteKit `afterNavigate`)      |
+| BigQuery Link                       | `quran-com-next` (`US`, Daily + Streaming → `quran-com-next.analytics_568248359`) |
+
+Because GA4 exports directly to BigQuery (`quran-com-next.analytics_568248359`) using the exact same `events_YYYYMMDD` / `events_intraday_YYYYMMDD` schema as Firebase Web Analytics, all `page_view` and custom interaction events are unified in one dataset for `data-engineering` ingestion without needing a second GA4/Firebase property or the Firebase JS SDK.
+
+## Environment Variables
+
+Configuration is loaded at runtime in [`src/lib/server/analytics-config.js`](../src/lib/server/analytics-config.js) via `safeLoadAnalyticsConfig` and passed through [`src/routes/+layout.server.js`](../src/routes/+layout.server.js) to the client layout. Analytics is **disabled by default** so local development and automated tests never send unexpected telemetry.
+
+| Variable            | Default | Description                                                                                   |
+| ------------------- | ------- | --------------------------------------------------------------------------------------------- |
+| `ANALYTICS_ENABLED` | `false` | Enables GA4 collection (`true` or `false`).                                                   |
+| `GA_MEASUREMENT_ID` | `""`    | Required when `ANALYTICS_ENABLED=true`. Must match `/^G-[A-Z0-9]+$/i` (normalized uppercase). |
+| `ANALYTICS_DEBUG`   | `false` | Enables GA4 `debug_mode: true` (`true` or `false`; validated eagerly even when disabled).     |
+
+If any variable is malformed, `safeLoadAnalyticsConfig` logs an error and disables analytics gracefully without breaking SSR or server startup.
+
+## Non-Blocking Loading Architecture
+
+Implemented in [`src/lib/analytics/ga4.js`](../src/lib/analytics/ga4.js) and wired in [`src/routes/+layout.svelte`](../src/routes/+layout.svelte):
+
+1. **Zero overhead when disabled**: When `ANALYTICS_ENABLED` is `false` (or invalid), no listeners, timers, or third-party scripts are attached, and all `log*` helpers are no-ops.
+2. **Deferred script loading**: When enabled, `gtag.js` is never render-blocking. It waits until either:
+   - First user interaction (`pointerdown`, `keydown`, `touchstart`, `scroll`, passive + once), **or**
+   - `window.load` + `requestIdleCallback(..., { timeout: 1000 })` (`setTimeout(..., 250)` fallback).
+3. **Low-priority async script injection**: Appends `<script async fetchpriority="low" src="https://www.googletagmanager.com/gtag/js?id=...">` at most once.
+4. **Pre-load event buffering**: Up to 50 events (including the initial `page_view`) emitted before `gtag.js` initializes are queued in memory and flushed in chronological order right after `gtag('config', ...)`.
+5. **SPA page view tracking**: `gtag('config', ...)` sets `send_page_view: false`. SvelteKit's `afterNavigate` calls `logPageView`, which updates GA4 page context via `gtag('set', { page_path, page_location, page_title })` and emits a single `page_view` event with `page_type` and clean `page_referrer` (preserving UTM query parameters while stripping hash fragments).
+
+## Event Catalog
+
+All event names are centralized in [`src/lib/analytics/events.js`](../src/lib/analytics/events.js), follow `snake_case`, and stay at or below GA4's 40-character limit (enforced by unit tests).
+
+### Page & Error Events
+
+| Event Name              | Trigger                                          | Parameters                                                               | Source                      |
+| ----------------------- | ------------------------------------------------ | ------------------------------------------------------------------------ | --------------------------- |
+| `page_view`             | Initial hydration and every SvelteKit navigation | `page_path`, `page_location`, `page_title`, `page_referrer`, `page_type` | `src/routes/+layout.svelte` |
+| `error_page_viewed`     | Error page rendered (404 / 5xx)                  | `status`, `page_path`                                                    | `src/routes/+error.svelte`  |
+| `error_go_home_clicked` | "Go back home" clicked on error page             | `status`                                                                 | `src/routes/+error.svelte`  |
+
+### Navigation & App Store Badges
+
+| Event Name                | Trigger                                | Parameters                                                                           | Source                       |
+| ------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------- |
+| `nav_home_clicked`        | Top-left home logo clicked             | `from_path`                                                                          | `src/routes/+layout.svelte`  |
+| `nav_about_clicked`       | Top nav "About" clicked                | `from_path`                                                                          | `src/routes/+layout.svelte`  |
+| `nav_contact_us_clicked`  | Top nav "Contact Us" clicked           | `from_path`                                                                          | `src/routes/+layout.svelte`  |
+| `nav_quran_com_clicked`   | Top nav Quran.com link clicked         | `from_path`                                                                          | `src/routes/+layout.svelte`  |
+| `app_store_badge_clicked` | App Store or Google Play badge clicked | `store` (`apple_app_store` \| `google_play`), `placement` (`nav` \| `header_mobile`) | `src/lib/StoreBadges.svelte` |
+
+### Home & Section Directory
+
+| Event Name              | Trigger                                            | Parameters                                          | Source                    |
+| ----------------------- | -------------------------------------------------- | --------------------------------------------------- | ------------------------- |
+| `section_tab_clicked`   | Section tab clicked (`Murattal`, `Haramain`, etc.) | `section_id`, `section_name`, `previous_section_id` | `src/routes/_home.svelte` |
+| `qari_selected`         | Reciter clicked in directory list                  | `qari_id`, `qari_name`, `section_id`, `group`       | `src/routes/_home.svelte` |
+| `scroll_to_top_clicked` | "Go to the top" button clicked                     | `section_id`                                        | `src/routes/_home.svelte` |
+
+### Reciter, Surah & Download Pages
+
+| Event Name                      | Trigger                                     | Parameters                                                                                                                   | Source                                                                    |
+| ------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `surah_play_clicked`            | Surah/reciter row clicked to start playback | `qari_id`, `qari_name`, `surah_id`, `surah_name`, `source` (`qari_page` \| `surah_page`)                                     | `src/routes/quran/[id]/+page.svelte`, `src/routes/sura/[id]/+page.svelte` |
+| `qari_shuffle_play_clicked`     | "Shuffle Play" header button clicked        | `qari_id`, `qari_name`, `enabled`                                                                                            | `src/routes/quran/[id]/+page.svelte`                                      |
+| `related_recitations_toggled`   | "Other Recitations" toggle clicked          | `qari_id`, `open`, `related_count`                                                                                           | `src/routes/quran/[id]/+page.svelte`                                      |
+| `related_reciter_clicked`       | Related reciter link clicked                | `from_qari_id`, `to_qari_id`, `to_qari_name`                                                                                 | `src/routes/quran/[id]/+page.svelte`                                      |
+| `qari_description_link_clicked` | Link in reciter bio/description clicked     | `qari_id`, `destination_host`, `is_external`                                                                                 | `src/routes/quran/[id]/+page.svelte`                                      |
+| `surah_other_qaris_clicked`     | Row "Other Qaris" pill clicked              | `qari_id`, `surah_id`                                                                                                        | `src/routes/quran/[id]/+page.svelte`                                      |
+| `surah_read_clicked`            | "Read" (Quran.com) button/pill clicked      | `qari_id` (optional), `surah_id`, `source` (`qari_page` \| `surah_page`)                                                     | `src/routes/quran/[id]/+page.svelte`, `src/routes/sura/[id]/+page.svelte` |
+| `surah_qari_link_clicked`       | Reciter name link clicked on `/sura/[id]`   | `surah_id`, `qari_id`, `qari_name`                                                                                           | `src/routes/sura/[id]/+page.svelte`                                       |
+| `audio_download_clicked`        | MP3 "Download" link clicked                 | `qari_id`, `qari_name`, `surah_id`, `surah_name`, `source` (`qari_page` \| `surah_page` \| `download_page` \| `stream_page`) | `quran/[id]`, `sura/[id]`, `_download.svelte`                             |
+| `about_external_link_clicked`   | External source link clicked on `/about`    | `link_name`, `destination_host`                                                                                              | `src/routes/about/+page.svelte`                                           |
+
+### Persistent Audio Player & Playback Lifecycle
+
+| Event Name                      | Trigger                                            | Parameters                                                                                           | Source                       |
+| ------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `audio_player_play_clicked`     | Resume play button clicked in bottom player        | `qari_id`, `qari_name`, `surah_id`, `surah_name`                                                     | `src/lib/AudioPlayer.svelte` |
+| `audio_player_pause_clicked`    | Pause button clicked in bottom player              | `qari_id`, `qari_name`, `surah_id`, `surah_name`, `current_time_sec`, `duration_sec`                 | `src/lib/AudioPlayer.svelte` |
+| `audio_player_previous_clicked` | Previous track button clicked                      | `qari_id`, `surah_id`                                                                                | `src/lib/AudioPlayer.svelte` |
+| `audio_player_next_clicked`     | Next track button clicked                          | `qari_id`, `surah_id`, `random`                                                                      | `src/lib/AudioPlayer.svelte` |
+| `audio_player_seek`             | Progress bar clicked to seek                       | `qari_id`, `surah_id`, `progress_percent`, `position_sec`, `duration_sec`                            | `src/lib/AudioPlayer.svelte` |
+| `audio_player_shuffle_change`   | Shuffle toggle clicked in bottom player            | `current_value`, `new_value`, `qari_id`, `surah_id`                                                  | `src/lib/AudioPlayer.svelte` |
+| `audio_player_repeat_change`    | Repeat toggle clicked in bottom player             | `current_value`, `new_value`, `qari_id`, `surah_id`                                                  | `src/lib/AudioPlayer.svelte` |
+| `audio_playback_started`        | First actual `<audio>` play event per loaded track | `qari_id`, `qari_name`, `surah_id`, `surah_name`, `audio_format` (`opus` \| `mp3`), `stream_default` | `src/lib/AudioPlayer.svelte` |
+| `audio_playback_completed`      | Track reached HTMLMediaElement `ended`             | `qari_id`, `qari_name`, `surah_id`, `surah_name`, `duration_sec`, `audio_format`, `repeat`           | `src/lib/AudioPlayer.svelte` |
+| `audio_opus_fallback_mp3`       | Opus playback errored and fell back to MP3         | `qari_id`, `surah_id`, `stream_default`                                                              | `src/lib/AudioPlayer.svelte` |
+
+## Local Verification (GA4 DebugView)
+
+Run locally with debug mode enabled:
+
+```sh
+ANALYTICS_ENABLED=true GA_MEASUREMENT_ID=G-5RR310N97F ANALYTICS_DEBUG=true pnpm dev
+```
+
+Then open **Google Analytics → Admin → DebugView** on the `QuranAudio website` property (`568248359`) and verify `page_view` and interaction events appear in real time.
+
+## Data Engineering Onboarding Note
+
+Once BigQuery begins populating `quran-com-next.analytics_568248359`, add an entry in `data-engineering/config/ga4_sources.json`:
+
+```json
+{
+	"property_id": "568248359",
+	"project_id": "quran-com-next",
+	"dataset_id": "analytics_568248359",
+	"source_environment": "production",
+	"mappings": [
+		{
+			"match": { "default": true },
+			"source_app": "quranicaudio.com",
+			"analytics_channel": "ga4",
+			"measurement_id": "G-5RR310N97F"
+		}
+	]
+}
+```

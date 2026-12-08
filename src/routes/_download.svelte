@@ -8,7 +8,15 @@
 			</h1>
 			<a
 				class="inline-block w-full max-w-full min-w-0 border border-brand px-[16px] py-[14px] font-bold text-brand no-underline hover:bg-brand hover:text-white md:w-auto md:min-w-[520px]"
-				{...{ href: mp3Href }}>Download</a
+				{...{ href: mp3Href }}
+				onclick={() =>
+	trackAudioDownloadClick({
+		qariId: qari?.id,
+		qariName: qari?.name,
+		surahId: surah?.id,
+		surahName: surah?.name?.simple,
+		source
+	})}>Download</a
 			>
 		{:else}
 			<h1 class="mt-[10px] mb-[30px] px-[10px] text-[26px] font-[300] md:px-0 md:text-[32px]">
@@ -20,8 +28,10 @@
 
 <script>
 import BrandHeader from '$lib/BrandHeader.svelte'
+import { trackAudioDownloadClick } from '$lib/analytics/events.js'
 
-let { audioFile, qaris, surahs } = $props()
+/** @type {{ audioFile: any, qaris: any[], surahs: any[], source?: 'download_page' | 'stream_page' }} */
+let { audioFile, qaris, surahs, source = 'download_page' } = $props()
 
 let qariById = $derived(Object.fromEntries(qaris.map((q) => [q.id, q])))
 let surahById = $derived(Object.fromEntries(surahs.map((s) => [s.id, s])))

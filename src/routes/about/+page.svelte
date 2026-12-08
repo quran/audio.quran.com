@@ -12,13 +12,29 @@
 		Files on QuranicAudio.com come from many different sources. Many of them are hand ripped from cds.
 		Others have been downloaded from various other high quality sites on the internet, including
 		HidayahOnline, DawahAcademy,
-		<a class="text-brand" href="http://sabbir.com/">Sabbir.com</a>, dhikrullah,
-		<a class="text-brand" href="https://mp3quran.net/">mp3quran</a>,
-		<a class="text-brand" href="https://tvquran.com/">tvquran</a>, and others. Many of the files have
-		also been sent to us by some of our users, may Allah reward them greatly.
+		<a
+			class="text-brand"
+			href="http://sabbir.com/"
+			onclick={() =>
+	trackAboutExternalLinkClick({ linkName: 'sabbir', href: 'http://sabbir.com/' })}>Sabbir.com</a
+		>, dhikrullah,
+		<a
+			class="text-brand"
+			href="https://mp3quran.net/"
+			onclick={() =>
+	trackAboutExternalLinkClick({ linkName: 'mp3quran', href: 'https://mp3quran.net/' })}>mp3quran</a
+		>,
+		<a
+			class="text-brand"
+			href="https://tvquran.com/"
+			onclick={() =>
+	trackAboutExternalLinkClick({ linkName: 'tvquran', href: 'https://tvquran.com/' })}>tvquran</a
+		>, and others. Many of the files have also been sent to us by some of our users, may Allah reward
+		them greatly.
 	</p>
 </div>
 
 <script>
 import BrandHeader from '$lib/BrandHeader.svelte'
+import { trackAboutExternalLinkClick } from '$lib/analytics/events.js'
 </script>

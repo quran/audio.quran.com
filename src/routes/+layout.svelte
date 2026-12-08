@@ -38,6 +38,7 @@
 		href={resolve('/')}
 		title="Select from your favourite reciters"
 		aria-label="Home"
+		onclick={() => trackNavClick('home', page.url.pathname)}
 	>
 		{#if page.url.pathname !== '/' && !page.url.pathname.startsWith('/section/')}
 			<img src="/favicon.svg" alt="" width="36" height="36" />
@@ -47,9 +48,19 @@
 	<ul
 		class="ml-auto flex list-none flex-wrap items-center gap-x-[12px] gap-y-[6px] p-0 text-[14px] leading-[20px] md:gap-x-[20px] md:gap-y-0 md:text-[16px]"
 	>
-		<li><a class="text-white" href={resolve('/about')}>About</a></li>
 		<li>
-			<a class="text-white" href="https://quran.zendesk.com/hc/en-us/requests/new">Contact Us</a>
+			<a
+				class="text-white"
+				href={resolve('/about')}
+				onclick={() => trackNavClick('about', page.url.pathname)}>About</a
+			>
+		</li>
+		<li>
+			<a
+				class="text-white"
+				href="https://quran.zendesk.com/hc/en-us/requests/new"
+				onclick={() => trackNavClick('contact_us', page.url.pathname)}>Contact Us</a
+			>
 		</li>
 		<li>
 			<a
@@ -57,6 +68,7 @@
 				href="https://quran.com"
 				title="Read the holy Quran, on quran.com"
 				aria-label="Quran.com"
+				onclick={() => trackNavClick('quran_com', page.url.pathname)}
 			>
 				<Book class="h-[26px] w-[26px] md:h-[30px] md:w-[30px]" aria-hidden="true" />
 			</a>
@@ -64,7 +76,7 @@
 		{#if hasBrandHeader}
 			<li class="hidden h-[24px] w-px bg-white/25 sm:block" aria-hidden="true"></li>
 			<li class="hidden gap-[8px] sm:flex">
-				<StoreBadges />
+				<StoreBadges placement="nav" />
 			</li>
 		{/if}
 	</ul>
@@ -78,13 +90,34 @@
 
 <script>
 import './layout.css'
+import { onMount } from 'svelte'
+import { afterNavigate } from '$app/navigation'
 import { page } from '$app/state'
 import { resolve } from '$app/paths'
 import { Book } from '@lucide/svelte'
 import AudioPlayer from '$lib/AudioPlayer.svelte'
 import StoreBadges from '$lib/StoreBadges.svelte'
+import { destroyAnalytics, initAnalytics, logPageView } from '$lib/analytics/ga4.js'
+import { trackNavClick } from '$lib/analytics/events.js'
 
 let { data, children } = $props()
+
+onMount(() => {
+	initAnalytics(data?.config?.analytics)
+	return () => {
+		destroyAnalytics()
+	}
+})
+
+afterNavigate((navigation) => {
+	initAnalytics(data?.config?.analytics)
+	logPageView({
+		url: navigation.to?.url ?? page.url,
+		fromUrl: navigation.from?.url ?? null,
+		title: document.title,
+		isError: Boolean(page.error)
+	})
+})
 
 // Pages rendering <BrandHeader /> get the store badges in the nav; reciter pages don't.
 const hasBrandHeader = $derived(

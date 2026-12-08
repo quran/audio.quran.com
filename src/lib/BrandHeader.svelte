@@ -19,7 +19,7 @@
 		</p>
 		<!-- On desktop the store badges live in the top nav (see +layout.svelte) -->
 		<div class="mt-[22px] flex gap-[10px] sm:hidden">
-			<StoreBadges />
+			<StoreBadges placement="header_mobile" />
 		</div>
 	</div>
 </header>
