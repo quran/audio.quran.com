@@ -368,18 +368,58 @@ export const getPlaybackSpeed = (playbackRate) => {
 }
 
 /**
- * Log an audio_listening_time heartbeat event matching quran.com-fe's audio listening schema.
+ * Classify QuranicAudio section into QF heartbeat `audio_type` vocabulary.
+ * Section 4 is "Recitations with Translations"; sections 1–3 are Arabic recitations.
  *
- * @param {{ durationSeconds: number, playbackSpeed: string, qariId?: number, qariName?: string, surahId?: number, surahName?: string, audioFormat?: 'opus' | 'mp3' }} params
+ * @param {number | undefined} sectionId
+ * @returns {'recitation' | 'translation_audio'}
+ */
+export const getAudioType = (sectionId) => (sectionId === 4 ? 'translation_audio' : 'recitation')
+
+/**
+ * Log an audio_listening_time heartbeat event matching quran.com-fe's audio listening schema,
+ * enriched with QuranicAudio playback, position, and session context.
+ *
+ * @param {{
+ *   durationSeconds: number,
+ *   playbackSpeed: string,
+ *   qariId?: number,
+ *   qariName?: string,
+ *   sectionId?: number,
+ *   sectionName?: string,
+ *   surahId?: number,
+ *   surahName?: string,
+ *   audioFormat?: 'opus' | 'mp3',
+ *   streamDefault?: string,
+ *   source?: 'qari_page' | 'surah_page',
+ *   startPositionSec?: number,
+ *   endPositionSec?: number,
+ *   trackDurationSec?: number,
+ *   repeat?: boolean,
+ *   shuffle?: boolean,
+ *   isBackground?: boolean,
+ *   flushReason?: string
+ * }} params
  */
 export const trackAudioListeningTime = ({
 	durationSeconds,
 	playbackSpeed,
 	qariId,
 	qariName,
+	sectionId,
+	sectionName,
 	surahId,
 	surahName,
-	audioFormat
+	audioFormat,
+	streamDefault,
+	source,
+	startPositionSec,
+	endPositionSec,
+	trackDurationSec,
+	repeat,
+	shuffle,
+	isBackground,
+	flushReason
 }) => {
 	if (
 		typeof durationSeconds !== 'number' ||
@@ -389,15 +429,44 @@ export const trackAudioListeningTime = ({
 		return
 	}
 	const wholeSeconds = Math.max(1, Math.floor(durationSeconds))
+	const hasDuration =
+		typeof trackDurationSec === 'number' &&
+		Number.isFinite(trackDurationSec) &&
+		trackDurationSec > 0
+	const hasEndPosition =
+		typeof endPositionSec === 'number' && Number.isFinite(endPositionSec) && endPositionSec >= 0
+	const progressPercent =
+		hasDuration && hasEndPosition
+			? Math.min(100, Math.max(0, Math.round((endPositionSec / trackDurationSec) * 100)))
+			: undefined
+
 	logEvent(ANALYTICS_EVENTS.AUDIO_LISTENING_TIME, {
 		duration_seconds: wholeSeconds,
 		playback_speed: playbackSpeed || '1x',
 		qari_id: qariId,
 		qari_name: qariName,
+		section_id: sectionId,
+		section_name: sectionName,
+		audio_type: getAudioType(sectionId),
 		surah_id: surahId,
 		surah_number: surahId,
 		surah_name: surahName,
-		audio_format: audioFormat
+		audio_format: audioFormat,
+		stream_default: streamDefault,
+		source,
+		start_position_sec:
+			typeof startPositionSec === 'number' &&
+			Number.isFinite(startPositionSec) &&
+			startPositionSec >= 0
+				? Math.floor(startPositionSec)
+				: undefined,
+		end_position_sec: hasEndPosition ? Math.floor(endPositionSec) : undefined,
+		track_duration_sec: hasDuration ? Math.round(trackDurationSec) : undefined,
+		progress_percent: progressPercent,
+		repeat,
+		shuffle,
+		is_background: isBackground,
+		flush_reason: flushReason
 	})
 }
 

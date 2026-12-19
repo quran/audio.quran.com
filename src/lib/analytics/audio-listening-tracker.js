@@ -2,11 +2,12 @@
  * Audio listening duration tracker for QuranicAudio.
  *
  * Mirrors quran.com-fe's `useAudioActivityDayTracking` GA4 analytics behavior
- * (without logged-in Activity Day API sync):
+ * (without logged-in Activity Day API sync), enriched with playback position,
+ * reciter section/audio type, player mode, background-tab state, and flush reason:
  * - Counts actual listening seconds from `<audio>.currentTime` forward deltas so
  *   buffering, stalls, and pauses never inflate duration
  * - Ignores negative deltas (repeat/loop wraparound)
- * - Splits durations cleanly across playback speed, format, or track changes
+ * - Splits durations cleanly across playback speed, format, visibility, or track changes
  * - Emits `audio_listening_time` on 60s active checkpoints, pause, track end,
  *   seek (excluding seek jumps), track switch, `visibilitychange` (hidden -> flush
  *   & restart so background listening continues), `pagehide`, and unmount
@@ -19,13 +20,25 @@ import { trackAudioListeningTime } from './events.js'
 export const ACTIVE_CHECKPOINT_INTERVAL_MS = 60_000
 
 /**
+ * @typedef {'checkpoint' | 'pause' | 'ended' | 'seek' | 'track_change' | 'visibility_hidden' | 'pagehide' | 'error_fallback' | 'unmount'} FlushReason
+ */
+
+/**
  * @typedef {{
  *   qariId?: number,
  *   qariName?: string,
+ *   sectionId?: number,
+ *   sectionName?: string,
  *   surahId?: number,
  *   surahName?: string,
  *   audioFormat: 'opus' | 'mp3',
- *   playbackSpeed: string
+ *   streamDefault?: string,
+ *   source?: 'qari_page' | 'surah_page',
+ *   playbackSpeed: string,
+ *   trackDurationSec?: number,
+ *   repeat?: boolean,
+ *   shuffle?: boolean,
+ *   isBackground?: boolean
  * }} AudioListeningMeta
  */
 
@@ -34,13 +47,20 @@ export const ACTIVE_CHECKPOINT_INTERVAL_MS = 60_000
  */
 
 /**
- * @typedef {AudioListeningMeta & { durationSeconds: number }} AudioListeningEntry
+ * @typedef {AudioListeningMeta & {
+ *   durationSeconds: number,
+ *   startPositionSec: number,
+ *   endPositionSec: number,
+ *   flushReason?: FlushReason
+ * }} AudioListeningEntry
  */
 
 /**
  * @typedef {{
  *   meta: AudioListeningMeta,
- *   seconds: number
+ *   seconds: number,
+ *   startPositionSec: number,
+ *   endPositionSec: number
  * }} AudioListeningBucket
  */
 
@@ -65,7 +85,7 @@ export const ACTIVE_CHECKPOINT_INTERVAL_MS = 60_000
  * @returns {string}
  */
 const makeBucketKey = (meta) =>
-	`${meta.qariId ?? ''}|${meta.surahId ?? ''}|${meta.audioFormat}|${meta.playbackSpeed}`
+	`${meta.qariId ?? ''}|${meta.surahId ?? ''}|${meta.audioFormat}|${meta.playbackSpeed}|${meta.isBackground ? 'bg' : 'fg'}`
 
 /**
  * @param {AudioListeningSnapshot} snapshot
@@ -74,10 +94,18 @@ const makeBucketKey = (meta) =>
 const extractMeta = (snapshot) => ({
 	qariId: snapshot.qariId,
 	qariName: snapshot.qariName,
+	sectionId: snapshot.sectionId,
+	sectionName: snapshot.sectionName,
 	surahId: snapshot.surahId,
 	surahName: snapshot.surahName,
 	audioFormat: snapshot.audioFormat,
-	playbackSpeed: snapshot.playbackSpeed
+	streamDefault: snapshot.streamDefault,
+	source: snapshot.source,
+	playbackSpeed: snapshot.playbackSpeed,
+	trackDurationSec: snapshot.trackDurationSec,
+	repeat: snapshot.repeat,
+	shuffle: snapshot.shuffle,
+	isBackground: snapshot.isBackground
 })
 
 /**
@@ -105,10 +133,14 @@ const creditElapsedSeconds = (draft, audioTimeSeconds) => {
 	const existing = draft.buckets.get(draft.activeBucketKey)
 	if (existing) {
 		existing.seconds += delta
+		existing.endPositionSec = audioTimeSeconds
+		existing.meta = draft.activeMeta
 	} else {
 		draft.buckets.set(draft.activeBucketKey, {
 			meta: draft.activeMeta,
-			seconds: delta
+			seconds: delta,
+			startPositionSec: draft.lastAudioTimeSeconds,
+			endPositionSec: audioTimeSeconds
 		})
 	}
 }
@@ -164,9 +196,10 @@ export const recordAudioListeningSnapshot = (tracker, snapshot) => {
  *
  * @param {AudioListeningTracker} tracker
  * @param {number} [finalAudioTimeSeconds]
+ * @param {FlushReason} [flushReason]
  * @returns {AudioListeningEntry[]}
  */
-export const finalizeAudioListening = (tracker, finalAudioTimeSeconds) => {
+export const finalizeAudioListening = (tracker, finalAudioTimeSeconds, flushReason) => {
 	const draft = tracker.getDraft()
 	tracker.setDraft(null)
 
@@ -186,7 +219,10 @@ export const finalizeAudioListening = (tracker, finalAudioTimeSeconds) => {
 		if (bucket.seconds <= 0) continue
 		entries.push({
 			...bucket.meta,
-			durationSeconds: Math.max(1, Math.floor(bucket.seconds))
+			durationSeconds: Math.max(1, Math.floor(bucket.seconds)),
+			startPositionSec: Math.floor(bucket.startPositionSec),
+			endPositionSec: Math.floor(bucket.endPositionSec),
+			...(flushReason ? { flushReason } : {})
 		})
 	}
 
@@ -196,32 +232,39 @@ export const finalizeAudioListening = (tracker, finalAudioTimeSeconds) => {
 /**
  * Attach page lifecycle flush listeners matching quran.com-fe's flushEventListeners:
  * - `visibilitychange` (hidden): flush and restart so background audio keeps counting
- * - `visibilitychange` (visible) / `pageshow`: reset the page-exit flush guard
+ * - `visibilitychange` (visible): reset the page-exit flush guard and switch bucket to foreground
+ * - `pageshow`: reset the page-exit flush guard
  * - `pagehide`: flush once without restarting
  *
- * @param {(shouldRestart?: boolean) => void} flushPageExit
+ * @param {(shouldRestart?: boolean, reason?: FlushReason) => void} flushPageExit
+ * @param {() => void} onVisible
  * @param {() => void} resetPageExitFlush
  * @param {{ win?: Pick<Window, 'addEventListener' | 'removeEventListener'>, doc?: Pick<Document, 'addEventListener' | 'removeEventListener' | 'visibilityState'> }} [env]
  * @returns {() => void}
  */
-export const addAudioFlushEventListeners = (flushPageExit, resetPageExitFlush, env = {}) => {
+export const addAudioFlushEventListeners = (
+	flushPageExit,
+	onVisible,
+	resetPageExitFlush,
+	env = {}
+) => {
 	const win = env.win ?? (typeof window !== 'undefined' ? window : undefined)
 	const doc = env.doc ?? (typeof document !== 'undefined' ? document : undefined)
 
-	const flushBeforePageExit = () => flushPageExit(false)
-	const flushWhenHidden = () => {
-		if (doc?.visibilityState === 'hidden') flushPageExit(true)
-		else resetPageExitFlush()
+	const flushBeforePageExit = () => flushPageExit(false, 'pagehide')
+	const handleVisibilityChange = () => {
+		if (doc?.visibilityState === 'hidden') flushPageExit(true, 'visibility_hidden')
+		else onVisible()
 	}
 
 	win?.addEventListener('pagehide', flushBeforePageExit)
 	win?.addEventListener('pageshow', resetPageExitFlush)
-	doc?.addEventListener('visibilitychange', flushWhenHidden)
+	doc?.addEventListener('visibilitychange', handleVisibilityChange)
 
 	return () => {
 		win?.removeEventListener('pagehide', flushBeforePageExit)
 		win?.removeEventListener('pageshow', resetPageExitFlush)
-		doc?.removeEventListener('visibilitychange', flushWhenHidden)
+		doc?.removeEventListener('visibilitychange', handleVisibilityChange)
 	}
 }
 
@@ -266,14 +309,15 @@ export const createAudioListeningController = (options) => {
 	}
 
 	/**
-	 * @param {{ shouldRestart?: boolean, countFinalAudioTime?: boolean }} [flushOptions]
+	 * @param {{ shouldRestart?: boolean, countFinalAudioTime?: boolean, reason?: FlushReason }} [flushOptions]
 	 */
 	const flush = (flushOptions = {}) => {
-		const { shouldRestart = false, countFinalAudioTime = true } = flushOptions
+		const { shouldRestart = false, countFinalAudioTime = true, reason } = flushOptions
 		const finalTime = countFinalAudioTime ? getAudioTimeSeconds() : null
 		const entries = finalizeAudioListening(
 			tracker,
-			typeof finalTime === 'number' ? finalTime : undefined
+			typeof finalTime === 'number' ? finalTime : undefined,
+			reason
 		)
 		for (const entry of entries) {
 			onLogEntry(entry)
@@ -297,17 +341,18 @@ export const createAudioListeningController = (options) => {
 				stopCheckpoint()
 				return
 			}
-			flush({ shouldRestart: true, countFinalAudioTime: true })
+			flush({ shouldRestart: true, countFinalAudioTime: true, reason: 'checkpoint' })
 		}, checkpointIntervalMs)
 	}
 
 	/**
 	 * @param {boolean} [shouldRestart]
+	 * @param {FlushReason} [reason]
 	 */
-	const flushPageExit = (shouldRestart = false) => {
+	const flushPageExit = (shouldRestart = false, reason = 'pagehide') => {
 		if (pageExitFlushed) return
 		pageExitFlushed = true
-		flush({ shouldRestart, countFinalAudioTime: true })
+		flush({ shouldRestart, countFinalAudioTime: true, reason })
 		pageExitFlushed = !shouldRestart
 	}
 
@@ -315,10 +360,23 @@ export const createAudioListeningController = (options) => {
 		pageExitFlushed = false
 	}
 
-	const removeFlushListeners = addAudioFlushEventListeners(flushPageExit, resetPageExitFlush, {
-		win,
-		doc
-	})
+	const onVisible = () => {
+		resetPageExitFlush()
+		if (isPlaying()) {
+			// Credit background listening to the hidden bucket and resume in foreground bucket.
+			recordCurrentSnapshot()
+		}
+	}
+
+	const removeFlushListeners = addAudioFlushEventListeners(
+		flushPageExit,
+		onVisible,
+		resetPageExitFlush,
+		{
+			win,
+			doc
+		}
+	)
 
 	return {
 		onPlay() {
@@ -339,18 +397,18 @@ export const createAudioListeningController = (options) => {
 		},
 		onPause() {
 			stopCheckpoint()
-			flush({ shouldRestart: false, countFinalAudioTime: true })
+			flush({ shouldRestart: false, countFinalAudioTime: true, reason: 'pause' })
 		},
 		onEnded() {
 			stopCheckpoint()
-			flush({ shouldRestart: false, countFinalAudioTime: true })
+			flush({ shouldRestart: false, countFinalAudioTime: true, reason: 'ended' })
 		},
 		onBeforeSeek() {
-			flush({ shouldRestart: false, countFinalAudioTime: true })
+			flush({ shouldRestart: false, countFinalAudioTime: true, reason: 'seek' })
 		},
 		onSeeking() {
 			// Native/OS seek already moved currentTime; flush without counting the jump.
-			flush({ shouldRestart: false, countFinalAudioTime: false })
+			flush({ shouldRestart: false, countFinalAudioTime: false, reason: 'seek' })
 		},
 		onSeeked() {
 			if (!isPlaying()) return
@@ -359,17 +417,17 @@ export const createAudioListeningController = (options) => {
 		},
 		onBeforeTrackChange() {
 			stopCheckpoint()
-			flush({ shouldRestart: false, countFinalAudioTime: true })
+			flush({ shouldRestart: false, countFinalAudioTime: true, reason: 'track_change' })
 		},
 		onErrorFallback() {
 			stopCheckpoint()
-			flush({ shouldRestart: false, countFinalAudioTime: false })
+			flush({ shouldRestart: false, countFinalAudioTime: false, reason: 'error_fallback' })
 		},
 		destroy() {
 			stopCheckpoint()
 			removeFlushListeners()
 			if (!pageExitFlushed) {
-				flush({ shouldRestart: false, countFinalAudioTime: true })
+				flush({ shouldRestart: false, countFinalAudioTime: true, reason: 'unmount' })
 			}
 		}
 	}

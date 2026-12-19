@@ -341,9 +341,20 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 			playbackSpeed: getPlaybackSpeed(1.25),
 			qariId: 5,
 			qariName: 'Mishary',
+			sectionId: 4,
+			sectionName: 'Recitations with Translations',
 			surahId: 2,
 			surahName: 'Al-Baqarah',
-			audioFormat: 'opus'
+			audioFormat: 'opus',
+			streamDefault: 'auto',
+			source: 'qari_page',
+			startPositionSec: 15.2,
+			endPositionSec: 45.8,
+			trackDurationSec: 100.4,
+			repeat: false,
+			shuffle: true,
+			isBackground: true,
+			flushReason: 'checkpoint'
 		})
 		trackAudioListeningTime({
 			durationSeconds: 0,
@@ -402,10 +413,23 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 				playback_speed: '1.25x',
 				qari_id: 5,
 				qari_name: 'Mishary',
+				section_id: 4,
+				section_name: 'Recitations with Translations',
+				audio_type: 'translation_audio',
 				surah_id: 2,
 				surah_number: 2,
 				surah_name: 'Al-Baqarah',
-				audio_format: 'opus'
+				audio_format: 'opus',
+				stream_default: 'auto',
+				source: 'qari_page',
+				start_position_sec: 15,
+				end_position_sec: 45,
+				track_duration_sec: 100,
+				progress_percent: 46,
+				repeat: false,
+				shuffle: true,
+				is_background: true,
+				flush_reason: 'checkpoint'
 			}
 		})
 		assert.equal(events.length, 7)

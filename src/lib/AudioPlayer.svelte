@@ -318,13 +318,25 @@ const attachAudio = (node) => {
 		getSnapshot: () => {
 			const audioTimeSeconds = getAudioTimeSeconds()
 			if (!lastTrack || audioTimeSeconds === null) return null
+			const trackDurationSec =
+				typeof node.duration === 'number' && Number.isFinite(node.duration) && node.duration > 0
+					? node.duration
+					: lastTrack.duration || undefined
 			return {
 				qariId: lastTrack.qariId,
 				qariName: lastTrack.qariName,
+				sectionId: lastTrack.sectionId,
+				sectionName: lastTrack.sectionName,
 				surahId: lastTrack.surahId,
 				surahName: lastTrack.surahTitle,
 				audioFormat: activeAudioFormat,
+				streamDefault,
+				source: lastTrack.source,
 				playbackSpeed: getPlaybackSpeed(node.playbackRate),
+				trackDurationSec,
+				repeat: $player.repeat,
+				shuffle: $player.random,
+				isBackground: typeof document !== 'undefined' && document.visibilityState === 'hidden',
 				audioTimeSeconds
 			}
 		}

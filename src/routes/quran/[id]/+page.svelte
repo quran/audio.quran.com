@@ -248,6 +248,9 @@ import {
 let { data } = $props()
 
 let surahById = $derived(Object.fromEntries(data.surahs.map((s) => [s.id, s])))
+let sectionName = $derived(
+	data.sections?.find((s) => s.id === data.qari?.section_id)?.name ?? undefined
+)
 let relatedOpen = $state(false)
 
 const partNumber = (fileName) => Number(fileName.match(/\[part_(\d+)_of_\d+\]/)?.[1]) || 0
@@ -295,6 +298,9 @@ let flatQueue = $derived(
 				surahId: f.surah_id,
 				qariId: data.id,
 				qariName: data.qari.name,
+				sectionId: data.qari.section_id ?? undefined,
+				sectionName,
+				source: /** @type {'qari_page'} */ ('qari_page'),
 				src,
 				surahTitle,
 				title: `${data.qari.name} ${surahTitle}`,
