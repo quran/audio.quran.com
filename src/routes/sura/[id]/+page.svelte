@@ -118,6 +118,8 @@ const title = $derived(
 )
 const readHref = $derived(`https://quran.com/${data.surah.id}`)
 
+const sectionById = $derived(Object.fromEntries((data.sections ?? []).map((s) => [s.id, s.name])))
+
 const queue = $derived(
 	data.qaris.map((q) => {
 		const mp3Src = `https://download.quranicaudio.com/quran/${q.relative_path}${pad3(data.surah.id)}.mp3`
@@ -125,6 +127,9 @@ const queue = $derived(
 			key: `sura:${data.surah.id}:${q.id}`,
 			qariId: q.id,
 			qariName: q.name,
+			sectionId: q.section_id ?? undefined,
+			sectionName: q.section_id != null ? sectionById[q.section_id] : undefined,
+			source: /** @type {'surah_page'} */ ('surah_page'),
 			surahId: data.surah.id,
 			src: mp3Src,
 			surahTitle: title,
