@@ -95,11 +95,14 @@
 		<audio
 			{@attach attachAudio}
 			preload="auto"
-			ontimeupdate={syncTiming}
+			ontimeupdate={onAudioTimeUpdate}
 			onloadedmetadata={syncTiming}
 			onplay={onAudioPlay}
-			onpause={() => setPlaying(false)}
+			onpause={onAudioPause}
 			onended={onAudioEnded}
+			onseeking={onAudioSeeking}
+			onseeked={onAudioSeeked}
+			onratechange={onAudioRateChange}
 		></audio>
 	</div>
 {/if}
@@ -117,7 +120,9 @@ import {
 	toggleRepeat
 } from '../stores/audio.js'
 import { canPlayOpus, toOpusUrl } from './audio-url.js'
+import { createAudioListeningController } from './analytics/audio-listening-tracker.js'
 import {
+	getPlaybackSpeed,
 	trackAudioOpusFallback,
 	trackAudioPlaybackCompleted,
 	trackAudioPlaybackStarted,
@@ -132,6 +137,8 @@ let { streamDefault = 'auto' } = $props()
 
 /** @type {HTMLAudioElement | null} */
 let audio = null
+/** @type {ReturnType<typeof createAudioListeningController> | null} */
+let listeningController = null
 let sessionOpusDisabled = false
 /** @type {'opus' | 'mp3'} */
 let activeAudioFormat = 'mp3'
@@ -151,6 +158,28 @@ const formatSeconds = (seconds) => {
 const syncTiming = () => {
 	if (!audio) return
 	setTiming(audio.currentTime || 0, audio.duration || 0)
+}
+
+const onAudioTimeUpdate = () => {
+	syncTiming()
+	listeningController?.onTimeUpdate()
+}
+
+const onAudioPause = () => {
+	setPlaying(false)
+	listeningController?.onPause()
+}
+
+const onAudioSeeking = () => {
+	listeningController?.onSeeking()
+}
+
+const onAudioSeeked = () => {
+	listeningController?.onSeeked()
+}
+
+const onAudioRateChange = () => {
+	listeningController?.onRateChange()
 }
 
 const onPlayPauseClick = () => {
@@ -213,6 +242,7 @@ const onTrackClick = (e) => {
 	const rect = /** @type {HTMLElement} */ (e.currentTarget).getBoundingClientRect()
 	const pct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
 	const positionSec = pct * audio.duration
+	listeningController?.onBeforeSeek()
 	audio.currentTime = positionSec
 	syncTiming()
 	trackAudioPlayerSeek({
@@ -226,6 +256,7 @@ const onTrackClick = (e) => {
 
 const onAudioPlay = () => {
 	setPlaying(true)
+	listeningController?.onPlay()
 	if (current && startedTrackKey !== current.key) {
 		startedTrackKey = current.key
 		trackAudioPlaybackStarted({
@@ -240,6 +271,7 @@ const onAudioPlay = () => {
 }
 
 const onAudioEnded = () => {
+	listeningController?.onEnded()
 	if (current) {
 		trackAudioPlaybackCompleted({
 			qariId: current.qariId,
@@ -272,8 +304,32 @@ const attachAudio = (node) => {
 	let lastRepeat = false
 	let lastMp3Src = ''
 	let lastUsedOpus = false
-	/** @type {{ qariId?: number, surahId?: number } | null} */
+	/** @type {import('../stores/audio.js').Track | null} */
 	let lastTrack = null
+
+	const getAudioTimeSeconds = () => {
+		const t = node.currentTime
+		return typeof t === 'number' && Number.isFinite(t) && t >= 0 ? t : null
+	}
+
+	const controller = createAudioListeningController({
+		isPlaying: () => !node.paused && !node.ended && !node.seeking && Boolean(lastTrack),
+		getAudioTimeSeconds,
+		getSnapshot: () => {
+			const audioTimeSeconds = getAudioTimeSeconds()
+			if (!lastTrack || audioTimeSeconds === null) return null
+			return {
+				qariId: lastTrack.qariId,
+				qariName: lastTrack.qariName,
+				surahId: lastTrack.surahId,
+				surahName: lastTrack.surahTitle,
+				audioFormat: activeAudioFormat,
+				playbackSpeed: getPlaybackSpeed(node.playbackRate),
+				audioTimeSeconds
+			}
+		}
+	})
+	listeningController = controller
 
 	const safePlay = () => {
 		// Avoid unhandled promise rejections in browsers that gate autoplay.
@@ -283,6 +339,7 @@ const attachAudio = (node) => {
 	const onError = () => {
 		// If Opus fails for any reason (missing file, codec issues, CDN), fall back to MP3.
 		if (!lastUsedOpus || !lastMp3Src) return
+		controller.onErrorFallback()
 		sessionOpusDisabled = true
 		lastUsedOpus = false
 		activeAudioFormat = 'mp3'
@@ -303,6 +360,7 @@ const attachAudio = (node) => {
 		if (!track) return
 
 		if (track.key !== lastKey) {
+			controller.onBeforeTrackChange()
 			lastTrack = track
 			lastMp3Src = track.src
 			const nextSrc = pickSrc(track.src)
@@ -329,6 +387,8 @@ const attachAudio = (node) => {
 	return () => {
 		node.removeEventListener('error', onError)
 		unsub()
+		controller.destroy()
+		if (listeningController === controller) listeningController = null
 		if (audio === node) audio = null
 	}
 }

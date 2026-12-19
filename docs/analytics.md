@@ -86,18 +86,33 @@ All event names are centralized in [`src/lib/analytics/events.js`](../src/lib/an
 
 ### Persistent Audio Player & Playback Lifecycle
 
-| Event Name                      | Trigger                                            | Parameters                                                                                           | Source                       |
-| ------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `audio_player_play_clicked`     | Resume play button clicked in bottom player        | `qari_id`, `qari_name`, `surah_id`, `surah_name`                                                     | `src/lib/AudioPlayer.svelte` |
-| `audio_player_pause_clicked`    | Pause button clicked in bottom player              | `qari_id`, `qari_name`, `surah_id`, `surah_name`, `current_time_sec`, `duration_sec`                 | `src/lib/AudioPlayer.svelte` |
-| `audio_player_previous_clicked` | Previous track button clicked                      | `qari_id`, `surah_id`                                                                                | `src/lib/AudioPlayer.svelte` |
-| `audio_player_next_clicked`     | Next track button clicked                          | `qari_id`, `surah_id`, `random`                                                                      | `src/lib/AudioPlayer.svelte` |
-| `audio_player_seek`             | Progress bar clicked to seek                       | `qari_id`, `surah_id`, `progress_percent`, `position_sec`, `duration_sec`                            | `src/lib/AudioPlayer.svelte` |
-| `audio_player_shuffle_change`   | Shuffle toggle clicked in bottom player            | `current_value`, `new_value`, `qari_id`, `surah_id`                                                  | `src/lib/AudioPlayer.svelte` |
-| `audio_player_repeat_change`    | Repeat toggle clicked in bottom player             | `current_value`, `new_value`, `qari_id`, `surah_id`                                                  | `src/lib/AudioPlayer.svelte` |
-| `audio_playback_started`        | First actual `<audio>` play event per loaded track | `qari_id`, `qari_name`, `surah_id`, `surah_name`, `audio_format` (`opus` \| `mp3`), `stream_default` | `src/lib/AudioPlayer.svelte` |
-| `audio_playback_completed`      | Track reached HTMLMediaElement `ended`             | `qari_id`, `qari_name`, `surah_id`, `surah_name`, `duration_sec`, `audio_format`, `repeat`           | `src/lib/AudioPlayer.svelte` |
-| `audio_opus_fallback_mp3`       | Opus playback errored and fell back to MP3         | `qari_id`, `surah_id`, `stream_default`                                                              | `src/lib/AudioPlayer.svelte` |
+| Event Name                      | Trigger                                                               | Parameters                                                                                                                               | Source                                                                       |
+| ------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `audio_player_play_clicked`     | Resume play button clicked in bottom player                           | `qari_id`, `qari_name`, `surah_id`, `surah_name`                                                                                         | `src/lib/AudioPlayer.svelte`                                                 |
+| `audio_player_pause_clicked`    | Pause button clicked in bottom player                                 | `qari_id`, `qari_name`, `surah_id`, `surah_name`, `current_time_sec`, `duration_sec`                                                     | `src/lib/AudioPlayer.svelte`                                                 |
+| `audio_player_previous_clicked` | Previous track button clicked                                         | `qari_id`, `surah_id`                                                                                                                    | `src/lib/AudioPlayer.svelte`                                                 |
+| `audio_player_next_clicked`     | Next track button clicked                                             | `qari_id`, `surah_id`, `random`                                                                                                          | `src/lib/AudioPlayer.svelte`                                                 |
+| `audio_player_seek`             | Progress bar clicked to seek                                          | `qari_id`, `surah_id`, `progress_percent`, `position_sec`, `duration_sec`                                                                | `src/lib/AudioPlayer.svelte`                                                 |
+| `audio_player_shuffle_change`   | Shuffle toggle clicked in bottom player                               | `current_value`, `new_value`, `qari_id`, `surah_id`                                                                                      | `src/lib/AudioPlayer.svelte`                                                 |
+| `audio_player_repeat_change`    | Repeat toggle clicked in bottom player                                | `current_value`, `new_value`, `qari_id`, `surah_id`                                                                                      | `src/lib/AudioPlayer.svelte`                                                 |
+| `audio_playback_started`        | First actual `<audio>` play event per loaded track                    | `qari_id`, `qari_name`, `surah_id`, `surah_name`, `audio_format` (`opus` \| `mp3`), `stream_default`                                     | `src/lib/AudioPlayer.svelte`                                                 |
+| `audio_playback_completed`      | Track reached HTMLMediaElement `ended`                                | `qari_id`, `qari_name`, `surah_id`, `surah_name`, `duration_sec`, `audio_format`, `repeat`                                               | `src/lib/AudioPlayer.svelte`                                                 |
+| `audio_opus_fallback_mp3`       | Opus playback errored and fell back to MP3                            | `qari_id`, `surah_id`, `stream_default`                                                                                                  | `src/lib/AudioPlayer.svelte`                                                 |
+| `audio_listening_time`          | Listening duration heartbeat (60s checkpoints & lifecycle boundaries) | `duration_seconds`, `playback_speed`, `qari_id`, `qari_name`, `surah_id`, `surah_number`, `surah_name`, `audio_format` (`opus` \| `mp3`) | `src/lib/analytics/audio-listening-tracker.js`, `src/lib/AudioPlayer.svelte` |
+
+### Audio Listening Time Tracking (`audio_listening_time`)
+
+Implemented in [`src/lib/analytics/audio-listening-tracker.js`](../src/lib/analytics/audio-listening-tracker.js) and wired into [`src/lib/AudioPlayer.svelte`](../src/lib/AudioPlayer.svelte) to mirror `quran.com-fe`'s `useAudioActivityDayTracking` GA4 behavior (without logged-in Activity Day sync):
+
+- **Media-time deltas, not wall clock**: Duration is summed strictly from forward `<audio>.currentTime` deltas while playing (`!paused && !ended && !seeking`), so buffering, stalls, pauses, and seek jumps never inflate listening time. Negative deltas (e.g. single-track `repeat` looping back to `0`) are ignored cleanly.
+- **Rounding & zero suppression**: Positive listening chunks round with `Math.max(1, Math.floor(seconds))`; zero-second chunks emit no event.
+- **Flush boundaries**:
+  - Every **60 seconds** while actively playing (flushes and restarts cleanly).
+  - On `pause`, `ended`, track switches (flushed before loading the next track), and Opus-to-MP3 error fallbacks.
+  - On seeks (progress-bar click flushes pre-seek listening before moving `currentTime`; native/OS `seeking` flushes without counting the jumped `currentTime`, and `seeked` restarts cleanly).
+  - On `visibilitychange` (`hidden`): flushes accumulated listening time and restarts immediately so background audio continues counting.
+  - On `pagehide` and player teardown: flushes once with a duplicate-exit guard (reset on `pageshow` / becoming visible again).
+- **Schema alignment notes**: Uses `qari_id` (QuranicAudio's reciter ID, which is a separate ID space from Quran.com's `audio_recitations.id` / `recitation_id`) and `surah_id` / `surah_number` (1–114) without fabricating an ayah `range` because QuranicAudio streams surah-level audio without verse timestamps.
 
 ## Local Verification (GA4 DebugView)
 

@@ -15,7 +15,9 @@ import {
 import {
 	ANALYTICS_EVENTS,
 	getDestinationHost,
+	getPlaybackSpeed,
 	trackAudioDownloadClick,
+	trackAudioListeningTime,
 	trackAudioPlaybackStarted,
 	trackAudioPlayerPlayPause,
 	trackQariSelected
@@ -334,6 +336,22 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 			surahName: 'Al-Fatihah',
 			source: 'qari_page'
 		})
+		trackAudioListeningTime({
+			durationSeconds: 30,
+			playbackSpeed: getPlaybackSpeed(1.25),
+			qariId: 5,
+			qariName: 'Mishary',
+			surahId: 2,
+			surahName: 'Al-Baqarah',
+			audioFormat: 'opus'
+		})
+		trackAudioListeningTime({
+			durationSeconds: 0,
+			playbackSpeed: '1x',
+			qariId: 5,
+			surahId: 2,
+			audioFormat: 'mp3'
+		})
 
 		const events = readCalls(env.mockWindow.dataLayer)
 			.filter((c) => c[0] === 'event')
@@ -377,6 +395,20 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 				source: 'qari_page'
 			}
 		})
+		assert.deepEqual(events[6], {
+			name: 'audio_listening_time',
+			params: {
+				duration_seconds: 30,
+				playback_speed: '1.25x',
+				qari_id: 5,
+				qari_name: 'Mishary',
+				surah_id: 2,
+				surah_number: 2,
+				surah_name: 'Al-Baqarah',
+				audio_format: 'opus'
+			}
+		})
+		assert.equal(events.length, 7)
 	} finally {
 		env.restore()
 	}

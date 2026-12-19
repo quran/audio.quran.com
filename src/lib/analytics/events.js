@@ -36,6 +36,7 @@ export const ANALYTICS_EVENTS = Object.freeze({
 	AUDIO_PLAYBACK_STARTED: 'audio_playback_started',
 	AUDIO_PLAYBACK_COMPLETED: 'audio_playback_completed',
 	AUDIO_OPUS_FALLBACK_MP3: 'audio_opus_fallback_mp3',
+	AUDIO_LISTENING_TIME: 'audio_listening_time',
 
 	ABOUT_EXTERNAL_LINK_CLICKED: 'about_external_link_clicked',
 	ERROR_PAGE_VIEWED: 'error_page_viewed',
@@ -349,6 +350,54 @@ export const trackAudioOpusFallback = ({ qariId, surahId, streamDefault }) => {
 		qari_id: qariId,
 		surah_id: surahId,
 		stream_default: streamDefault
+	})
+}
+
+/**
+ * Format HTMLMediaElement playbackRate identically to quran.com-fe (e.g. '1x', '1.25x').
+ *
+ * @param {number | undefined} playbackRate
+ * @returns {string}
+ */
+export const getPlaybackSpeed = (playbackRate) => {
+	const rate =
+		typeof playbackRate === 'number' && Number.isFinite(playbackRate) && playbackRate > 0
+			? playbackRate
+			: 1
+	return `${rate}x`
+}
+
+/**
+ * Log an audio_listening_time heartbeat event matching quran.com-fe's audio listening schema.
+ *
+ * @param {{ durationSeconds: number, playbackSpeed: string, qariId?: number, qariName?: string, surahId?: number, surahName?: string, audioFormat?: 'opus' | 'mp3' }} params
+ */
+export const trackAudioListeningTime = ({
+	durationSeconds,
+	playbackSpeed,
+	qariId,
+	qariName,
+	surahId,
+	surahName,
+	audioFormat
+}) => {
+	if (
+		typeof durationSeconds !== 'number' ||
+		!Number.isFinite(durationSeconds) ||
+		durationSeconds <= 0
+	) {
+		return
+	}
+	const wholeSeconds = Math.max(1, Math.floor(durationSeconds))
+	logEvent(ANALYTICS_EVENTS.AUDIO_LISTENING_TIME, {
+		duration_seconds: wholeSeconds,
+		playback_speed: playbackSpeed || '1x',
+		qari_id: qariId,
+		qari_name: qariName,
+		surah_id: surahId,
+		surah_number: surahId,
+		surah_name: surahName,
+		audio_format: audioFormat
 	})
 }
 
