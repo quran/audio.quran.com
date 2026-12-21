@@ -493,3 +493,10 @@ test('contract: every event name in ANALYTICS_EVENTS is valid GA4 snake_case and
 		assert.match(name, /^[a-z][a-z0-9_]*$/, `Event name "${name}" must be snake_case`)
 	}
 })
+
+test('getPageType: normalizes trailing slashes and /sura index route', () => {
+	assert.equal(getPageType('/qaris/'), 'qaris')
+	assert.equal(getPageType('/about/'), 'about')
+	assert.equal(getPageType('/sura'), 'surah')
+	assert.equal(getPageType('/sura/'), 'surah')
+})
