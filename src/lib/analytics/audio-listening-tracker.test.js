@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
 	ACTIVE_CHECKPOINT_INTERVAL_MS,
+	MAX_EVENT_DURATION_SECONDS,
 	createAudioListeningController,
 	createAudioListeningTracker,
 	finalizeAudioListening,
@@ -20,9 +21,10 @@ const makeSnapshot = (overrides = {}) => ({
 	sectionName: 'Recitations',
 	surahId: 2,
 	surahName: 'Al-Baqarah (The Cow)',
+	range: '2:1-2:286',
 	audioFormat: 'opus',
 	streamDefault: 'auto',
-	source: 'qari_page',
+	startSource: 'surah_row',
 	playbackSpeed: '1x',
 	trackDurationSec: 3600,
 	repeat: false,
@@ -48,11 +50,12 @@ const createControllerHarness = (initialState = {}) => {
 		sectionName: 'Recitations',
 		surahId: 1,
 		surahName: 'Al-Fatihah (The Opener)',
+		range: '1:1-1:7',
 		/** @type {'opus' | 'mp3'} */
 		audioFormat: 'opus',
 		streamDefault: 'auto',
-		/** @type {'qari_page' | 'surah_page'} */
-		source: 'qari_page',
+		/** @type {import('./events.js').PlaybackStartSource} */
+		startSource: 'surah_row',
 		repeat: false,
 		shuffle: false,
 		...initialState
@@ -115,9 +118,10 @@ const createControllerHarness = (initialState = {}) => {
 			sectionName: state.sectionName,
 			surahId: state.surahId,
 			surahName: state.surahName,
+			range: state.range,
 			audioFormat: state.audioFormat,
 			streamDefault: state.streamDefault,
-			source: state.source,
+			startSource: state.startSource,
 			playbackSpeed: getPlaybackSpeed(state.playbackRate),
 			trackDurationSec: state.duration,
 			repeat: state.repeat,
@@ -158,7 +162,7 @@ const createControllerHarness = (initialState = {}) => {
 	}
 }
 
-test('calculates listening duration and start/end positions from audio timestamps', () => {
+test('calculates listening duration, range, and start/end positions from audio timestamps', () => {
 	const tracker = createAudioListeningTracker()
 	recordAudioListeningSnapshot(tracker, makeSnapshot({ audioTimeSeconds: 10 }))
 
@@ -170,9 +174,10 @@ test('calculates listening duration and start/end positions from audio timestamp
 			sectionName: 'Recitations',
 			surahId: 2,
 			surahName: 'Al-Baqarah (The Cow)',
+			range: '2:1-2:286',
 			audioFormat: 'opus',
 			streamDefault: 'auto',
-			source: 'qari_page',
+			startSource: 'surah_row',
 			playbackSpeed: '1x',
 			trackDurationSec: 3600,
 			repeat: false,
@@ -194,34 +199,128 @@ test('getAudioType classifies section 4 as translation_audio and others as recit
 	assert.equal(getAudioType(undefined), 'recitation')
 })
 
-test('rounds down with a minimum of one second for real listening and drops zero-second entries', () => {
+test('rounds terminal flushes accurately with minimum 1s for real listening and drops zero-second entries', () => {
 	const shortTracker = createAudioListeningTracker()
 	recordAudioListeningSnapshot(shortTracker, makeSnapshot({ audioTimeSeconds: 10 }))
 	assert.equal(finalizeAudioListening(shortTracker, 10.4)[0]?.durationSeconds, 1)
 
 	const fractionalTracker = createAudioListeningTracker()
 	recordAudioListeningSnapshot(fractionalTracker, makeSnapshot({ audioTimeSeconds: 10 }))
-	assert.equal(finalizeAudioListening(fractionalTracker, 22.9)[0]?.durationSeconds, 12)
+	assert.equal(finalizeAudioListening(fractionalTracker, 22.9)[0]?.durationSeconds, 13)
 
 	const zeroTracker = createAudioListeningTracker()
 	recordAudioListeningSnapshot(zeroTracker, makeSnapshot({ audioTimeSeconds: 10 }))
 	assert.deepEqual(finalizeAudioListening(zeroTracker, 10), [])
 })
 
-test('ignores negative audio timestamp deltas such as repeat loop wraparound', () => {
+test('caps single emitted events at 60s by chunking large background-throttled deltas', () => {
 	const tracker = createAudioListeningTracker()
-	recordAudioListeningSnapshot(tracker, makeSnapshot({ audioTimeSeconds: 0, repeat: true }))
-	recordAudioListeningSnapshot(tracker, makeSnapshot({ audioTimeSeconds: 30, repeat: true }))
-	// Track loops back to 0.2s
-	recordAudioListeningSnapshot(tracker, makeSnapshot({ audioTimeSeconds: 0.2, repeat: true }))
-	recordAudioListeningSnapshot(tracker, makeSnapshot({ audioTimeSeconds: 10.2, repeat: true }))
+	recordAudioListeningSnapshot(tracker, makeSnapshot({ audioTimeSeconds: 0 }))
+
+	const entries = finalizeAudioListening(tracker, 185.4, 'checkpoint', { preserveRemainder: true })
+	assert.deepEqual(
+		entries.map(({ durationSeconds, startPositionSec, endPositionSec }) => ({
+			durationSeconds,
+			startPositionSec,
+			endPositionSec
+		})),
+		[
+			{ durationSeconds: 60, startPositionSec: 0, endPositionSec: 60 },
+			{ durationSeconds: 60, startPositionSec: 60, endPositionSec: 120 },
+			{ durationSeconds: 60, startPositionSec: 120, endPositionSec: 180 },
+			{ durationSeconds: 5, startPositionSec: 180, endPositionSec: 185 }
+		]
+	)
+	assert.ok(entries.every((e) => e.durationSeconds <= MAX_EVENT_DURATION_SECONDS))
+})
+
+test('carries fractional seconds across checkpoints so 5 minutes played equals 300s reported', () => {
+	const h = createControllerHarness({ duration: 600 })
+	try {
+		h.state.playing = true
+		h.state.currentTime = 0
+		h.controller.onPlay()
+
+		// Simulate 4 slightly-early 59.8s/59.9s checkpoints + pause at 300.0s
+		const marks = [59.8, 119.7, 179.7, 239.8]
+		for (const t of marks) {
+			h.state.currentTime = t
+			h.tickCheckpoint()
+		}
+
+		h.state.currentTime = 300.0
+		h.state.playing = false
+		h.controller.onPause()
+
+		const totalReported = h.logged.reduce((sum, e) => sum + e.durationSeconds, 0)
+		assert.equal(totalReported, 300)
+		assert.ok(h.logged.every((e) => e.durationSeconds <= MAX_EVENT_DURATION_SECONDS))
+	} finally {
+		h.controller.destroy()
+	}
+})
+
+test('carries fractional seconds across Repeat loops and emits flush_reason=loop', () => {
+	const h = createControllerHarness({
+		surahId: 108,
+		surahName: 'Al-Kawthar (The Abundance)',
+		range: '108:1-108:3',
+		duration: 12.8,
+		repeat: true
+	})
+	try {
+		// 5 loops of 12.8s = 64.0s total
+		for (let i = 0; i < 5; i++) {
+			h.state.playing = true
+			h.state.currentTime = 0
+			h.controller.onPlay()
+			h.state.currentTime = 12.8
+			h.controller.onLoopEnded()
+		}
+
+		assert.equal(h.logged.length, 5)
+		assert.ok(h.logged.every((e) => e.flushReason === 'loop'))
+		assert.deepEqual(
+			h.logged.map((e) => e.durationSeconds),
+			[12, 13, 13, 13, 13]
+		)
+		assert.equal(
+			h.logged.reduce((sum, e) => sum + e.durationSeconds, 0),
+			64
+		)
+	} finally {
+		h.controller.destroy()
+	}
+})
+
+test('onTimeUpdate auto-flushes a checkpoint at 60s when setInterval is throttled', () => {
+	const h = createControllerHarness({ duration: 300 })
+	try {
+		h.state.playing = true
+		h.state.currentTime = 0
+		h.controller.onPlay()
+
+		h.state.currentTime = 60.4
+		h.controller.onTimeUpdate()
+
+		assert.equal(h.logged.length, 1)
+		assert.equal(h.logged[0].durationSeconds, 60)
+		assert.equal(h.logged[0].flushReason, 'checkpoint')
+	} finally {
+		h.controller.destroy()
+	}
+})
+
+test('ignores negative audio timestamp deltas', () => {
+	const tracker = createAudioListeningTracker()
+	recordAudioListeningSnapshot(tracker, makeSnapshot({ audioTimeSeconds: 0 }))
+	recordAudioListeningSnapshot(tracker, makeSnapshot({ audioTimeSeconds: 30 }))
+	recordAudioListeningSnapshot(tracker, makeSnapshot({ audioTimeSeconds: 0.2 }))
+	recordAudioListeningSnapshot(tracker, makeSnapshot({ audioTimeSeconds: 10.2 }))
 
 	const entries = finalizeAudioListening(tracker, 15.2)
 	assert.equal(entries.length, 1)
 	assert.equal(entries[0].durationSeconds, 45)
-	assert.equal(entries[0].startPositionSec, 0)
-	assert.equal(entries[0].endPositionSec, 15)
-	assert.equal(entries[0].repeat, true)
 })
 
 test('splits listening seconds and positions when playback speed changes', () => {
@@ -276,7 +375,6 @@ test('controller flushes at 60s active checkpoints and restarts cleanly while pl
 		assert.equal(h.logged[0].endPositionSec, 60)
 		assert.equal(h.logged[0].flushReason, 'checkpoint')
 
-		// Continues tracking seamlessly after checkpoint restart
 		h.state.currentTime = 85
 		h.state.playing = false
 		h.controller.onPause()
@@ -302,23 +400,21 @@ test('controller flushes before progress-bar seek without counting the seek jump
 		h.state.currentTime = 15
 		h.controller.onTimeUpdate()
 
-		// Progress bar click: flush pre-seek, move currentTime, seeking -> seeked
 		h.state.currentTime = 15.6
 		h.controller.onBeforeSeek()
 		h.state.seeking = true
 		h.state.currentTime = 120
 		h.controller.onSeeking()
-		h.controller.onTimeUpdate() // ignored while seeking
+		h.controller.onTimeUpdate()
 		h.state.seeking = false
 		h.controller.onSeeked()
 
 		assert.equal(h.logged.length, 1)
-		assert.equal(h.logged[0].durationSeconds, 15)
+		assert.equal(h.logged[0].durationSeconds, 16)
 		assert.equal(h.logged[0].startPositionSec, 0)
 		assert.equal(h.logged[0].endPositionSec, 15)
 		assert.equal(h.logged[0].flushReason, 'seek')
 
-		// Play 10s from new position (120 -> 130)
 		h.state.currentTime = 130
 		h.state.playing = false
 		h.controller.onPause()
@@ -343,7 +439,6 @@ test('controller native/OS seeking flushes accumulated time without counting the
 		h.state.currentTime = 12
 		h.controller.onTimeUpdate()
 
-		// OS/browser seek jumps currentTime directly to 200 before firing seeking
 		h.state.seeking = true
 		h.state.currentTime = 200
 		h.controller.onSeeking()
@@ -376,7 +471,6 @@ test('controller flushes previous track before switching to a new track', () => 
 		h.controller.onTimeUpdate()
 		h.state.currentTime = 25
 
-		// Track switch flushes Surah 1 before src/currentTime reset to Surah 2 at 0
 		h.controller.onBeforeTrackChange()
 		h.state.surahId = 2
 		h.state.surahName = 'Al-Baqarah'
@@ -406,7 +500,6 @@ test('visibilitychange accurately attributes foreground vs background listening 
 		h.state.currentTime = 0
 		h.controller.onPlay()
 
-		// Tab hidden after 20s -> flushes 20s foreground chunk and restarts in background bucket
 		h.state.currentTime = 20
 		h.mockDoc.dispatchVisibility('hidden')
 		assert.equal(h.logged.length, 1)
@@ -414,7 +507,6 @@ test('visibilitychange accurately attributes foreground vs background listening 
 		assert.equal(h.logged[0].isBackground, false)
 		assert.equal(h.logged[0].flushReason, 'visibility_hidden')
 
-		// Audio keeps playing in background tab for 60s -> checkpoint flushes 60s background chunk
 		h.state.currentTime = 80
 		h.tickCheckpoint()
 		assert.equal(h.logged.length, 2)
@@ -422,7 +514,6 @@ test('visibilitychange accurately attributes foreground vs background listening 
 		assert.equal(h.logged[1].isBackground, true)
 		assert.equal(h.logged[1].flushReason, 'checkpoint')
 
-		// User closes tab while still hidden at 95s -> pagehide flushes remaining 15s background chunk
 		h.state.currentTime = 95
 		h.mockWin.dispatch('pagehide')
 		assert.equal(h.logged.length, 3)
@@ -430,7 +521,6 @@ test('visibilitychange accurately attributes foreground vs background listening 
 		assert.equal(h.logged[2].isBackground, true)
 		assert.equal(h.logged[2].flushReason, 'pagehide')
 
-		// Subsequent pagehide or destroy does not double-flush
 		h.state.currentTime = 100
 		h.mockWin.dispatch('pagehide')
 		h.controller.destroy()
@@ -447,11 +537,9 @@ test('returning from hidden to visible splits background and resumed foreground 
 		h.state.currentTime = 0
 		h.controller.onPlay()
 
-		// Hide after 10s (flushes 10s foreground)
 		h.state.currentTime = 10
 		h.mockDoc.dispatchVisibility('hidden')
 
-		// Listen 12s in background, then return to visible, then listen 8s in foreground and pause
 		h.state.currentTime = 22
 		h.mockDoc.dispatchVisibility('visible')
 		h.state.currentTime = 30
@@ -486,7 +574,6 @@ test('returning to visible after pagehide resets exit guard and cleans up listen
 	assert.equal(h.logged.length, 1)
 	assert.equal(h.logged[0].flushReason, 'pagehide')
 
-	// Simulated bfcache return
 	h.mockWin.dispatch('pageshow')
 	h.mockDoc.dispatchVisibility('visible')
 	h.state.currentTime = 10

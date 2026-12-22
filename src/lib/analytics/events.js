@@ -35,6 +35,7 @@ export const ANALYTICS_EVENTS = Object.freeze({
 
 	AUDIO_PLAYBACK_STARTED: 'audio_playback_started',
 	AUDIO_PLAYBACK_COMPLETED: 'audio_playback_completed',
+	AUDIO_PLAYBACK_FAILED: 'audio_playback_failed',
 	AUDIO_OPUS_FALLBACK_MP3: 'audio_opus_fallback_mp3',
 	AUDIO_LISTENING_TIME: 'audio_listening_time',
 
@@ -112,15 +113,72 @@ export const trackScrollToTop = (sectionId) => {
 }
 
 /**
- * @param {{ qariId?: number, qariName?: string, surahId?: number, surahName?: string, source: 'qari_page' | 'surah_page' }} params
+ * Format a whole-surah verse range matching Quran.com's `range` format (e.g. '2:1-2:286').
+ *
+ * @param {number | undefined} surahId
+ * @param {number | undefined} ayahCount
+ * @returns {string | undefined}
  */
-export const trackSurahPlayClick = ({ qariId, qariName, surahId, surahName, source }) => {
+export const formatSurahRange = (surahId, ayahCount) => {
+	if (
+		typeof surahId !== 'number' ||
+		!Number.isInteger(surahId) ||
+		surahId < 1 ||
+		typeof ayahCount !== 'number' ||
+		!Number.isInteger(ayahCount) ||
+		ayahCount < 1
+	) {
+		return undefined
+	}
+	return `${surahId}:1-${surahId}:${ayahCount}`
+}
+
+/**
+ * Format a surah display name consistently across all pages and analytics events.
+ *
+ * @param {{ id?: number, name?: { simple?: string, english?: string } } | null | undefined} surah
+ * @returns {string | undefined}
+ */
+export const formatSurahName = (surah) => {
+	const simple = surah?.name?.simple || (surah?.id ? `Surah ${surah.id}` : '')
+	if (!simple) return undefined
+	const english = surah?.name?.english
+	return english ? `${simple} (${english})` : simple
+}
+
+/**
+ * Classify an HTMLMediaElement MediaError (or offline condition) into a stable error_type.
+ *
+ * @param {{ code?: number } | null | undefined} mediaError
+ * @param {boolean} [isOffline]
+ * @returns {'network' | 'decode' | 'src_not_supported' | 'aborted' | 'unknown'}
+ */
+export const getMediaErrorType = (mediaError, isOffline = false) => {
+	if (isOffline) return 'network'
+	switch (mediaError?.code) {
+		case 1:
+			return 'aborted'
+		case 2:
+			return 'network'
+		case 3:
+			return 'decode'
+		case 4:
+			return 'src_not_supported'
+		default:
+			return 'unknown'
+	}
+}
+
+/**
+ * @param {{ qariId?: number, qariName?: string, surahId?: number, surahName?: string, startSource: 'qari_page' | 'surah_page' }} params
+ */
+export const trackSurahPlayClick = ({ qariId, qariName, surahId, surahName, startSource }) => {
 	logButtonClick(ANALYTICS_EVENTS.SURAH_PLAY_CLICKED, {
 		qari_id: qariId,
 		qari_name: qariName,
 		surah_id: surahId,
 		surah_name: surahName,
-		source
+		start_source: startSource
 	})
 }
 
@@ -179,13 +237,13 @@ export const trackSurahOtherQarisClick = ({ qariId, surahId }) => {
 }
 
 /**
- * @param {{ qariId?: number, surahId?: number, source: 'qari_page' | 'surah_page' }} params
+ * @param {{ qariId?: number, surahId?: number, startSource: 'qari_page' | 'surah_page' }} params
  */
-export const trackSurahReadClick = ({ qariId, surahId, source }) => {
+export const trackSurahReadClick = ({ qariId, surahId, startSource }) => {
 	logButtonClick(ANALYTICS_EVENTS.SURAH_READ_CLICKED, {
 		qari_id: qariId,
 		surah_id: surahId,
-		source
+		start_source: startSource
 	})
 }
 
@@ -201,15 +259,15 @@ export const trackSurahQariLinkClick = ({ surahId, qariId, qariName }) => {
 }
 
 /**
- * @param {{ qariId?: number, qariName?: string, surahId?: number, surahName?: string, source: 'qari_page' | 'surah_page' | 'download_page' | 'stream_page' }} params
+ * @param {{ qariId?: number, qariName?: string, surahId?: number, surahName?: string, startSource: 'qari_page' | 'surah_page' | 'download_page' | 'stream_page' }} params
  */
-export const trackAudioDownloadClick = ({ qariId, qariName, surahId, surahName, source }) => {
+export const trackAudioDownloadClick = ({ qariId, qariName, surahId, surahName, startSource }) => {
 	logButtonClick(ANALYTICS_EVENTS.AUDIO_DOWNLOAD_CLICKED, {
 		qari_id: qariId,
 		qari_name: qariName,
 		surah_id: surahId,
 		surah_name: surahName,
-		source
+		start_source: startSource
 	})
 }
 
@@ -299,13 +357,34 @@ export const trackAudioPlayerRepeatChange = ({ currentValue, newValue, qariId, s
 }
 
 /**
- * @param {{ qariId?: number, qariName?: string, surahId?: number, surahName?: string, audioFormat: 'opus' | 'mp3', streamDefault: string }} params
+ * @typedef {'surah_row' | 'shuffle_play' | 'auto_next' | 'next_button' | 'previous_button' | 'surah_page' | 'repeat'} PlaybackStartSource
+ */
+
+/**
+ * @param {{
+ *   qariId?: number,
+ *   qariName?: string,
+ *   surahId?: number,
+ *   surahName?: string,
+ *   range?: string,
+ *   startSource?: PlaybackStartSource,
+ *   playbackSpeed?: string,
+ *   repeat?: boolean,
+ *   loopNumber?: number,
+ *   audioFormat: 'opus' | 'mp3',
+ *   streamDefault: string
+ * }} params
  */
 export const trackAudioPlaybackStarted = ({
 	qariId,
 	qariName,
 	surahId,
 	surahName,
+	range,
+	startSource,
+	playbackSpeed = '1x',
+	repeat = false,
+	loopNumber = 1,
 	audioFormat,
 	streamDefault
 }) => {
@@ -313,32 +392,90 @@ export const trackAudioPlaybackStarted = ({
 		qari_id: qariId,
 		qari_name: qariName,
 		surah_id: surahId,
+		surah_number: surahId,
 		surah_name: surahName,
+		range,
+		start_source: startSource,
+		playback_speed: playbackSpeed || '1x',
+		repeat,
+		repeat_range_count: repeat ? -1 : 1,
+		repeat_each_verse_count: 1,
+		loop_number: loopNumber,
 		audio_format: audioFormat,
 		stream_default: streamDefault
 	})
 }
 
 /**
- * @param {{ qariId?: number, qariName?: string, surahId?: number, surahName?: string, durationSec?: number, audioFormat: 'opus' | 'mp3', repeat: boolean }} params
+ * @param {{
+ *   qariId?: number,
+ *   qariName?: string,
+ *   surahId?: number,
+ *   surahName?: string,
+ *   range?: string,
+ *   durationSec?: number,
+ *   audioFormat: 'opus' | 'mp3',
+ *   repeat: boolean,
+ *   loopNumber?: number
+ * }} params
  */
 export const trackAudioPlaybackCompleted = ({
 	qariId,
 	qariName,
 	surahId,
 	surahName,
+	range,
 	durationSec,
 	audioFormat,
-	repeat
+	repeat,
+	loopNumber = 1
 }) => {
 	logEvent(ANALYTICS_EVENTS.AUDIO_PLAYBACK_COMPLETED, {
 		qari_id: qariId,
 		qari_name: qariName,
 		surah_id: surahId,
+		surah_number: surahId,
 		surah_name: surahName,
+		range,
 		duration_sec: durationSec !== undefined ? Math.round(durationSec) : undefined,
 		audio_format: audioFormat,
-		repeat
+		repeat,
+		loop_number: loopNumber
+	})
+}
+
+/**
+ * @param {{
+ *   errorType: 'network' | 'decode' | 'src_not_supported' | 'aborted' | 'autoplay_blocked' | 'unknown',
+ *   qariId?: number,
+ *   qariName?: string,
+ *   surahId?: number,
+ *   surahName?: string,
+ *   range?: string,
+ *   audioFormat: 'opus' | 'mp3',
+ *   streamDefault: string
+ * }} params
+ */
+export const trackAudioPlaybackFailed = ({
+	errorType,
+	qariId,
+	qariName,
+	surahId,
+	surahName,
+	range,
+	audioFormat,
+	streamDefault
+}) => {
+	logEvent(ANALYTICS_EVENTS.AUDIO_PLAYBACK_FAILED, {
+		error_type: errorType,
+		qari_id: qariId,
+		qari_name: qariName,
+		surah_id: surahId,
+		surah_number: surahId,
+		surah_name: surahName,
+		range,
+		audio_format: audioFormat,
+		stream_default: streamDefault
 	})
 }
 
@@ -389,9 +526,10 @@ export const getAudioType = (sectionId) => (sectionId === 4 ? 'translation_audio
  *   sectionName?: string,
  *   surahId?: number,
  *   surahName?: string,
+ *   range?: string,
  *   audioFormat?: 'opus' | 'mp3',
  *   streamDefault?: string,
- *   source?: 'qari_page' | 'surah_page',
+ *   startSource?: PlaybackStartSource,
  *   startPositionSec?: number,
  *   endPositionSec?: number,
  *   trackDurationSec?: number,
@@ -410,9 +548,10 @@ export const trackAudioListeningTime = ({
 	sectionName,
 	surahId,
 	surahName,
+	range,
 	audioFormat,
 	streamDefault,
-	source,
+	startSource,
 	startPositionSec,
 	endPositionSec,
 	trackDurationSec,
@@ -451,9 +590,10 @@ export const trackAudioListeningTime = ({
 		surah_id: surahId,
 		surah_number: surahId,
 		surah_name: surahName,
+		range,
 		audio_format: audioFormat,
 		stream_default: streamDefault,
-		source,
+		start_source: startSource,
 		start_position_sec:
 			typeof startPositionSec === 'number' &&
 			Number.isFinite(startPositionSec) &&

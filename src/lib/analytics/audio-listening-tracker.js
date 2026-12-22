@@ -6,21 +6,28 @@
  * reciter section/audio type, player mode, background-tab state, and flush reason:
  * - Counts actual listening seconds from `<audio>.currentTime` forward deltas so
  *   buffering, stalls, and pauses never inflate duration
- * - Ignores negative deltas (repeat/loop wraparound)
+ * - Ignores negative deltas (e.g. unexpected timeline resets)
  * - Splits durations cleanly across playback speed, format, visibility, or track changes
- * - Emits `audio_listening_time` on 60s active checkpoints, pause, track end,
- *   seek (excluding seek jumps), track switch, `visibilitychange` (hidden -> flush
- *   & restart so background listening continues), `pagehide`, and unmount
- * - Rounds positive listening durations with `Math.max(1, Math.floor(seconds))`
- *   and drops zero-second entries
+ * - Caps every emitted event at `MAX_EVENT_DURATION_SECONDS` (60s), chunking any
+ *   larger delta caused by background-tab timer throttling into sequential <= 60s events
+ * - Carries fractional seconds across continuing checkpoints/loops so long sessions
+ *   and repeated short surahs report accurate total time with zero rounding-down drift
+ * - Emits `audio_listening_time` on 60s active checkpoints, pause, natural end (`ended`),
+ *   repeat loop (`loop`), seek (excluding seek jumps), track switch, `visibilitychange`
+ *   (hidden -> flush & restart so background listening continues), `pagehide`, and unmount
  */
 
 import { trackAudioListeningTime } from './events.js'
 
 export const ACTIVE_CHECKPOINT_INTERVAL_MS = 60_000
+export const MAX_EVENT_DURATION_SECONDS = 60
 
 /**
- * @typedef {'checkpoint' | 'pause' | 'ended' | 'seek' | 'track_change' | 'visibility_hidden' | 'pagehide' | 'error_fallback' | 'unmount'} FlushReason
+ * @typedef {import('./events.js').PlaybackStartSource} PlaybackStartSource
+ */
+
+/**
+ * @typedef {'checkpoint' | 'pause' | 'ended' | 'loop' | 'seek' | 'track_change' | 'visibility_hidden' | 'pagehide' | 'error_fallback' | 'unmount'} FlushReason
  */
 
 /**
@@ -31,9 +38,10 @@ export const ACTIVE_CHECKPOINT_INTERVAL_MS = 60_000
  *   sectionName?: string,
  *   surahId?: number,
  *   surahName?: string,
+ *   range?: string,
  *   audioFormat: 'opus' | 'mp3',
  *   streamDefault?: string,
- *   source?: 'qari_page' | 'surah_page',
+ *   startSource?: PlaybackStartSource,
  *   playbackSpeed: string,
  *   trackDurationSec?: number,
  *   repeat?: boolean,
@@ -76,7 +84,9 @@ export const ACTIVE_CHECKPOINT_INTERVAL_MS = 60_000
 /**
  * @typedef {{
  *   getDraft: () => AudioListeningDraft | null,
- *   setDraft: (draft: AudioListeningDraft | null) => void
+ *   setDraft: (draft: AudioListeningDraft | null) => void,
+ *   getCarry: () => Map<string, number>,
+ *   clearCarry: () => void
  * }} AudioListeningTracker
  */
 
@@ -98,9 +108,10 @@ const extractMeta = (snapshot) => ({
 	sectionName: snapshot.sectionName,
 	surahId: snapshot.surahId,
 	surahName: snapshot.surahName,
+	range: snapshot.range,
 	audioFormat: snapshot.audioFormat,
 	streamDefault: snapshot.streamDefault,
-	source: snapshot.source,
+	startSource: snapshot.startSource,
 	playbackSpeed: snapshot.playbackSpeed,
 	trackDurationSec: snapshot.trackDurationSec,
 	repeat: snapshot.repeat,
@@ -146,6 +157,61 @@ const creditElapsedSeconds = (draft, audioTimeSeconds) => {
 }
 
 /**
+ * Compute total accumulated seconds across all buckets in the active draft.
+ *
+ * @param {AudioListeningDraft | null} draft
+ * @returns {number}
+ */
+const getDraftTotalSeconds = (draft) => {
+	if (!draft) return 0
+	let total = 0
+	for (const bucket of draft.buckets.values()) {
+		total += bucket.seconds
+	}
+	return total
+}
+
+/**
+ * Emit one or more entries for a bucket, capping every emitted event at MAX_EVENT_DURATION_SECONDS.
+ *
+ * @param {AudioListeningEntry[]} entries
+ * @param {AudioListeningBucket} bucket
+ * @param {number} totalWholeSeconds
+ * @param {FlushReason | undefined} flushReason
+ */
+const pushChunkedEntries = (entries, bucket, totalWholeSeconds, flushReason) => {
+	if (totalWholeSeconds <= MAX_EVENT_DURATION_SECONDS) {
+		entries.push({
+			...bucket.meta,
+			durationSeconds: totalWholeSeconds,
+			startPositionSec: Math.floor(bucket.startPositionSec),
+			endPositionSec: Math.floor(bucket.endPositionSec),
+			...(flushReason ? { flushReason } : {})
+		})
+		return
+	}
+
+	let remaining = totalWholeSeconds
+	let offset = 0
+	const span = Math.max(0, bucket.endPositionSec - bucket.startPositionSec)
+
+	while (remaining > 0) {
+		const chunk = Math.min(MAX_EVENT_DURATION_SECONDS, remaining)
+		const chunkStart = bucket.startPositionSec + (span * offset) / totalWholeSeconds
+		const chunkEnd = bucket.startPositionSec + (span * (offset + chunk)) / totalWholeSeconds
+		entries.push({
+			...bucket.meta,
+			durationSeconds: chunk,
+			startPositionSec: Math.floor(chunkStart),
+			endPositionSec: Math.floor(chunkEnd),
+			...(flushReason ? { flushReason } : {})
+		})
+		offset += chunk
+		remaining -= chunk
+	}
+}
+
+/**
  * Create an isolated in-memory audio listening tracker.
  *
  * @returns {AudioListeningTracker}
@@ -153,10 +219,16 @@ const creditElapsedSeconds = (draft, audioTimeSeconds) => {
 export const createAudioListeningTracker = () => {
 	/** @type {AudioListeningDraft | null} */
 	let draft = null
+	/** @type {Map<string, number>} */
+	const carry = new Map()
 	return {
 		getDraft: () => draft,
 		setDraft: (nextDraft) => {
 			draft = nextDraft
+		},
+		getCarry: () => carry,
+		clearCarry: () => {
+			carry.clear()
 		}
 	}
 }
@@ -192,18 +264,32 @@ export const recordAudioListeningSnapshot = (tracker, snapshot) => {
 }
 
 /**
- * Finalize and clear the current draft, returning rounded positive listening entries.
+ * Finalize and clear the current draft, returning <= 60s listening entries.
+ * When `preserveRemainder` is true (checkpoints, loops, visibility hidden), fractional
+ * seconds (< 1s) are carried over into the next flush so repeated sends never drift low.
  *
  * @param {AudioListeningTracker} tracker
  * @param {number} [finalAudioTimeSeconds]
  * @param {FlushReason} [flushReason]
+ * @param {{ preserveRemainder?: boolean }} [options]
  * @returns {AudioListeningEntry[]}
  */
-export const finalizeAudioListening = (tracker, finalAudioTimeSeconds, flushReason) => {
+export const finalizeAudioListening = (
+	tracker,
+	finalAudioTimeSeconds,
+	flushReason,
+	options = {}
+) => {
+	const { preserveRemainder = false } = options
 	const draft = tracker.getDraft()
 	tracker.setDraft(null)
 
-	if (!draft) return []
+	const carry = tracker.getCarry()
+
+	if (!draft) {
+		if (!preserveRemainder) tracker.clearCarry()
+		return []
+	}
 
 	if (
 		typeof finalAudioTimeSeconds === 'number' &&
@@ -215,15 +301,43 @@ export const finalizeAudioListening = (tracker, finalAudioTimeSeconds, flushReas
 
 	/** @type {AudioListeningEntry[]} */
 	const entries = []
-	for (const bucket of draft.buckets.values()) {
-		if (bucket.seconds <= 0) continue
-		entries.push({
-			...bucket.meta,
-			durationSeconds: Math.max(1, Math.floor(bucket.seconds)),
-			startPositionSec: Math.floor(bucket.startPositionSec),
-			endPositionSec: Math.floor(bucket.endPositionSec),
-			...(flushReason ? { flushReason } : {})
-		})
+
+	if (draft.buckets.size === 0 && !preserveRemainder) {
+		const activeCarry = carry.get(draft.activeBucketKey) ?? 0
+		tracker.clearCarry()
+		if (activeCarry >= 0.5) {
+			entries.push({
+				...draft.activeMeta,
+				durationSeconds: 1,
+				startPositionSec: Math.floor(draft.lastAudioTimeSeconds),
+				endPositionSec: Math.floor(draft.lastAudioTimeSeconds),
+				...(flushReason ? { flushReason } : {})
+			})
+		}
+		return entries
+	}
+
+	for (const [key, bucket] of draft.buckets.entries()) {
+		const rawTotal = (carry.get(key) ?? 0) + bucket.seconds
+		if (rawTotal <= 0) continue
+
+		if (preserveRemainder) {
+			const totalWhole = Math.floor(rawTotal)
+			const remainder = rawTotal - totalWhole
+			if (remainder > 1e-9) carry.set(key, remainder)
+			else carry.delete(key)
+
+			if (totalWhole <= 0) continue
+			pushChunkedEntries(entries, bucket, totalWhole, flushReason)
+		} else {
+			carry.delete(key)
+			const totalWhole = Math.max(1, Math.round(rawTotal))
+			pushChunkedEntries(entries, bucket, totalWhole, flushReason)
+		}
+	}
+
+	if (!preserveRemainder) {
+		tracker.clearCarry()
 	}
 
 	return entries
@@ -309,15 +423,21 @@ export const createAudioListeningController = (options) => {
 	}
 
 	/**
-	 * @param {{ shouldRestart?: boolean, countFinalAudioTime?: boolean, reason?: FlushReason }} [flushOptions]
+	 * @param {{ shouldRestart?: boolean, countFinalAudioTime?: boolean, reason?: FlushReason, preserveRemainder?: boolean }} [flushOptions]
 	 */
 	const flush = (flushOptions = {}) => {
-		const { shouldRestart = false, countFinalAudioTime = true, reason } = flushOptions
+		const {
+			shouldRestart = false,
+			countFinalAudioTime = true,
+			reason,
+			preserveRemainder = false
+		} = flushOptions
 		const finalTime = countFinalAudioTime ? getAudioTimeSeconds() : null
 		const entries = finalizeAudioListening(
 			tracker,
 			typeof finalTime === 'number' ? finalTime : undefined,
-			reason
+			reason,
+			{ preserveRemainder }
 		)
 		for (const entry of entries) {
 			onLogEntry(entry)
@@ -341,7 +461,12 @@ export const createAudioListeningController = (options) => {
 				stopCheckpoint()
 				return
 			}
-			flush({ shouldRestart: true, countFinalAudioTime: true, reason: 'checkpoint' })
+			flush({
+				shouldRestart: true,
+				countFinalAudioTime: true,
+				reason: 'checkpoint',
+				preserveRemainder: true
+			})
 		}, checkpointIntervalMs)
 	}
 
@@ -352,7 +477,12 @@ export const createAudioListeningController = (options) => {
 	const flushPageExit = (shouldRestart = false, reason = 'pagehide') => {
 		if (pageExitFlushed) return
 		pageExitFlushed = true
-		flush({ shouldRestart, countFinalAudioTime: true, reason })
+		flush({
+			shouldRestart,
+			countFinalAudioTime: true,
+			reason,
+			preserveRemainder: shouldRestart
+		})
 		pageExitFlushed = !shouldRestart
 	}
 
@@ -389,6 +519,15 @@ export const createAudioListeningController = (options) => {
 		onTimeUpdate() {
 			if (!isPlaying()) return
 			recordCurrentSnapshot()
+			// Guard against throttled setInterval in background tabs: flush once draft hits 60s.
+			if (getDraftTotalSeconds(tracker.getDraft()) >= MAX_EVENT_DURATION_SECONDS) {
+				flush({
+					shouldRestart: true,
+					countFinalAudioTime: false,
+					reason: 'checkpoint',
+					preserveRemainder: true
+				})
+			}
 			startCheckpoint()
 		},
 		onRateChange() {
@@ -402,6 +541,15 @@ export const createAudioListeningController = (options) => {
 		onEnded() {
 			stopCheckpoint()
 			flush({ shouldRestart: false, countFinalAudioTime: true, reason: 'ended' })
+		},
+		onLoopEnded() {
+			stopCheckpoint()
+			flush({
+				shouldRestart: false,
+				countFinalAudioTime: true,
+				reason: 'loop',
+				preserveRemainder: true
+			})
 		},
 		onBeforeSeek() {
 			flush({ shouldRestart: false, countFinalAudioTime: true, reason: 'seek' })
@@ -420,6 +568,10 @@ export const createAudioListeningController = (options) => {
 			flush({ shouldRestart: false, countFinalAudioTime: true, reason: 'track_change' })
 		},
 		onErrorFallback() {
+			stopCheckpoint()
+			flush({ shouldRestart: false, countFinalAudioTime: false, reason: 'error_fallback' })
+		},
+		onErrorFailure() {
 			stopCheckpoint()
 			flush({ shouldRestart: false, countFinalAudioTime: false, reason: 'error_fallback' })
 		},

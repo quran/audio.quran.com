@@ -14,7 +14,7 @@
 			onclick={() =>
 	trackSurahReadClick({
 		surahId: data.surah.id,
-		source: 'surah_page'
+		startSource: 'surah_page'
 	})}
 		>
 			<Book size={18} class="relative top-[1px] pr-[8px]" aria-hidden="true" />
@@ -80,7 +80,7 @@
 		qariName: t.qariName,
 		surahId: t.surahId,
 		surahName: t.surahTitle,
-		source: 'surah_page'
+		startSource: 'surah_page'
 	})}
 						>
 							<Download
@@ -102,6 +102,7 @@ import { Book, CirclePlay, Download } from '@lucide/svelte'
 import { resolve } from '$app/paths'
 import { player, setQueue } from '../../../stores/audio.js'
 import {
+	formatSurahName,
 	trackAudioDownloadClick,
 	trackSurahPlayClick,
 	trackSurahQariLinkClick,
@@ -111,11 +112,7 @@ import {
 let { data } = $props()
 
 const pad3 = (n) => String(n).padStart(3, '0')
-const title = $derived(
-	data.surah.name.english
-		? `${data.surah.name.simple} (${data.surah.name.english})`
-		: data.surah.name.simple
-)
+const title = $derived(formatSurahName(data.surah) ?? data.surah.name.simple)
 const readHref = $derived(`https://quran.com/${data.surah.id}`)
 
 const sectionById = $derived(Object.fromEntries((data.sections ?? []).map((s) => [s.id, s.name])))
@@ -129,8 +126,8 @@ const queue = $derived(
 			qariName: q.name,
 			sectionId: q.section_id ?? undefined,
 			sectionName: q.section_id != null ? sectionById[q.section_id] : undefined,
-			source: /** @type {'surah_page'} */ ('surah_page'),
 			surahId: data.surah.id,
+			surahAyahCount: data.surah.ayah ?? undefined,
 			src: mp3Src,
 			surahTitle: title,
 			title: `${q.name} ${title}`,
@@ -148,8 +145,8 @@ const play = (index) => {
 		qariName: track.qariName,
 		surahId: track.surahId,
 		surahName: track.surahTitle,
-		source: 'surah_page'
+		startSource: 'surah_page'
 	})
-	setQueue(queue, index, true)
+	setQueue(queue, index, true, 'surah_page')
 }
 </script>
