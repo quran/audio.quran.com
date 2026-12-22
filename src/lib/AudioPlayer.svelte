@@ -122,9 +122,12 @@ import {
 import { canPlayOpus, toOpusUrl } from './audio-url.js'
 import { createAudioListeningController } from './analytics/audio-listening-tracker.js'
 import {
+	formatSurahRange,
+	getMediaErrorType,
 	getPlaybackSpeed,
 	trackAudioOpusFallback,
 	trackAudioPlaybackCompleted,
+	trackAudioPlaybackFailed,
 	trackAudioPlaybackStarted,
 	trackAudioPlayerPlayPause,
 	trackAudioPlayerRepeatChange,
@@ -139,10 +142,18 @@ let { streamDefault = 'auto' } = $props()
 let audio = null
 /** @type {ReturnType<typeof createAudioListeningController> | null} */
 let listeningController = null
+/** @type {import('../stores/audio.js').Track | null} */
+let activeTrack = null
+/** @type {import('./analytics/events.js').PlaybackStartSource | undefined} */
+let activeStartSource = undefined
 let sessionOpusDisabled = false
 /** @type {'opus' | 'mp3'} */
 let activeAudioFormat = 'mp3'
-let startedTrackKey = ''
+let activePlaySeq = -1
+let startedPlaySeq = -1
+let failedPlaySeq = -1
+let loopNumber = 1
+let isInternalLoopRestart = false
 
 const current = $derived($player.queue[$player.index])
 
@@ -153,6 +164,49 @@ const formatSeconds = (seconds) => {
 	const m = Math.floor((total % 3600) / 60)
 	const s = total % 60
 	return h ? `${pad2(h)}:${pad2(m)}:${pad2(s)}` : `${pad2(m)}:${pad2(s)}`
+}
+
+const getTrackRange = (track) => formatSurahRange(track?.surahId, track?.surahAyahCount)
+
+const isAudioLoaded = () =>
+	Boolean(
+		audio &&
+		audio.readyState >= 1 &&
+		((Number.isFinite(audio.duration) && audio.duration > 0) || $player.duration > 0)
+	)
+
+const emitFailureOnce = (errorType) => {
+	if (!activeTrack || failedPlaySeq === activePlaySeq) return
+	failedPlaySeq = activePlaySeq
+	listeningController?.onErrorFailure()
+	trackAudioPlaybackFailed({
+		errorType,
+		qariId: activeTrack.qariId,
+		qariName: activeTrack.qariName,
+		surahId: activeTrack.surahId,
+		surahName: activeTrack.surahTitle,
+		range: getTrackRange(activeTrack),
+		audioFormat: activeAudioFormat,
+		streamDefault
+	})
+}
+
+const safePlayNode = (node) => {
+	const seq = activePlaySeq
+	void node.play().catch((err) => {
+		if (seq !== activePlaySeq) return
+		const name = err && typeof err === 'object' && 'name' in err ? String(err.name) : ''
+		if (name === 'AbortError') return
+		if (name === 'NotAllowedError') {
+			setPlaying(false)
+			emitFailureOnce('autoplay_blocked')
+			return
+		}
+		if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+			setPlaying(false)
+			emitFailureOnce('network')
+		}
+	})
 }
 
 const syncTiming = () => {
@@ -166,15 +220,20 @@ const onAudioTimeUpdate = () => {
 }
 
 const onAudioPause = () => {
+	// Browsers fire `pause` (with `ended === true`) right before `ended`.
+	// Let `onAudioEnded` flush with `ended` or `loop` instead of mislabelling as `pause`.
+	if (audio?.ended) return
 	setPlaying(false)
 	listeningController?.onPause()
 }
 
 const onAudioSeeking = () => {
+	if (isInternalLoopRestart) return
 	listeningController?.onSeeking()
 }
 
 const onAudioSeeked = () => {
+	isInternalLoopRestart = false
 	listeningController?.onSeeked()
 }
 
@@ -183,15 +242,18 @@ const onAudioRateChange = () => {
 }
 
 const onPlayPauseClick = () => {
-	trackAudioPlayerPlayPause({
-		playing: $player.playing,
-		qariId: current?.qariId,
-		qariName: current?.qariName,
-		surahId: current?.surahId,
-		surahName: current?.surahTitle,
-		currentTimeSec: $player.currentTime,
-		durationSec: $player.duration
-	})
+	const isPausing = $player.playing
+	if (!isPausing || isAudioLoaded()) {
+		trackAudioPlayerPlayPause({
+			playing: isPausing,
+			qariId: current?.qariId,
+			qariName: current?.qariName,
+			surahId: current?.surahId,
+			surahName: current?.surahTitle,
+			currentTimeSec: $player.currentTime,
+			durationSec: $player.duration
+		})
+	}
 	togglePlaying()
 }
 
@@ -201,7 +263,7 @@ const onPreviousClick = () => {
 		qariId: current?.qariId,
 		surahId: current?.surahId
 	})
-	previous()
+	previous('previous_button')
 }
 
 const onNextClick = () => {
@@ -211,7 +273,7 @@ const onNextClick = () => {
 		surahId: current?.surahId,
 		random: $player.random
 	})
-	next()
+	next('next_button')
 }
 
 const onToggleRandom = () => {
@@ -257,13 +319,19 @@ const onTrackClick = (e) => {
 const onAudioPlay = () => {
 	setPlaying(true)
 	listeningController?.onPlay()
-	if (current && startedTrackKey !== current.key) {
-		startedTrackKey = current.key
+	const track = activeTrack ?? current
+	if (track && startedPlaySeq !== activePlaySeq) {
+		startedPlaySeq = activePlaySeq
 		trackAudioPlaybackStarted({
-			qariId: current.qariId,
-			qariName: current.qariName,
-			surahId: current.surahId,
-			surahName: current.surahTitle,
+			qariId: track.qariId,
+			qariName: track.qariName,
+			surahId: track.surahId,
+			surahName: track.surahTitle,
+			range: getTrackRange(track),
+			startSource: activeStartSource,
+			playbackSpeed: getPlaybackSpeed(audio?.playbackRate),
+			repeat: $player.repeat,
+			loopNumber,
 			audioFormat: activeAudioFormat,
 			streamDefault
 		})
@@ -271,19 +339,46 @@ const onAudioPlay = () => {
 }
 
 const onAudioEnded = () => {
-	listeningController?.onEnded()
-	if (current) {
+	const track = activeTrack ?? current
+	const isRepeat = $player.repeat
+
+	if (isRepeat) {
+		listeningController?.onLoopEnded()
+	} else {
+		listeningController?.onEnded()
+	}
+
+	if (track) {
 		trackAudioPlaybackCompleted({
-			qariId: current.qariId,
-			qariName: current.qariName,
-			surahId: current.surahId,
-			surahName: current.surahTitle,
+			qariId: track.qariId,
+			qariName: track.qariName,
+			surahId: track.surahId,
+			surahName: track.surahTitle,
+			range: getTrackRange(track),
 			durationSec: audio?.duration || $player.duration,
 			audioFormat: activeAudioFormat,
-			repeat: $player.repeat
+			repeat: isRepeat,
+			loopNumber
 		})
 	}
-	if (!$player.repeat) next()
+
+	if (isRepeat) {
+		loopNumber += 1
+		activeStartSource = 'repeat'
+		startedPlaySeq = -1
+		if (audio) {
+			isInternalLoopRestart = true
+			audio.currentTime = 0
+			safePlayNode(audio)
+		}
+		return
+	}
+
+	if ($player.random || $player.index < $player.queue.length - 1) {
+		next('auto_next')
+	} else {
+		setPlaying(false)
+	}
 }
 
 const pickSrc = (mp3Src) => {
@@ -299,13 +394,14 @@ const pickSrc = (mp3Src) => {
 
 const attachAudio = (node) => {
 	audio = node
+	// Always handle Repeat explicitly in `onAudioEnded` so each loop logs completion,
+	// loop_number, and flush_reason='loop' instead of browser-internal seek wraparound.
+	node.loop = false
 	let lastKey = ''
+	let lastPlaySeq = -1
 	let lastPlaying = false
-	let lastRepeat = false
 	let lastMp3Src = ''
 	let lastUsedOpus = false
-	/** @type {import('../stores/audio.js').Track | null} */
-	let lastTrack = null
 
 	const getAudioTimeSeconds = () => {
 		const t = node.currentTime
@@ -313,25 +409,26 @@ const attachAudio = (node) => {
 	}
 
 	const controller = createAudioListeningController({
-		isPlaying: () => !node.paused && !node.ended && !node.seeking && Boolean(lastTrack),
+		isPlaying: () => !node.paused && !node.ended && !node.seeking && Boolean(activeTrack),
 		getAudioTimeSeconds,
 		getSnapshot: () => {
 			const audioTimeSeconds = getAudioTimeSeconds()
-			if (!lastTrack || audioTimeSeconds === null) return null
+			if (!activeTrack || audioTimeSeconds === null) return null
 			const trackDurationSec =
 				typeof node.duration === 'number' && Number.isFinite(node.duration) && node.duration > 0
 					? node.duration
-					: lastTrack.duration || undefined
+					: activeTrack.duration || undefined
 			return {
-				qariId: lastTrack.qariId,
-				qariName: lastTrack.qariName,
-				sectionId: lastTrack.sectionId,
-				sectionName: lastTrack.sectionName,
-				surahId: lastTrack.surahId,
-				surahName: lastTrack.surahTitle,
+				qariId: activeTrack.qariId,
+				qariName: activeTrack.qariName,
+				sectionId: activeTrack.sectionId,
+				sectionName: activeTrack.sectionName,
+				surahId: activeTrack.surahId,
+				surahName: activeTrack.surahTitle,
+				range: getTrackRange(activeTrack),
 				audioFormat: activeAudioFormat,
 				streamDefault,
-				source: lastTrack.source,
+				startSource: activeStartSource,
 				playbackSpeed: getPlaybackSpeed(node.playbackRate),
 				trackDurationSec,
 				repeat: $player.repeat,
@@ -343,26 +440,27 @@ const attachAudio = (node) => {
 	})
 	listeningController = controller
 
-	const safePlay = () => {
-		// Avoid unhandled promise rejections in browsers that gate autoplay.
-		void node.play().catch(() => {})
-	}
-
 	const onError = () => {
 		// If Opus fails for any reason (missing file, codec issues, CDN), fall back to MP3.
-		if (!lastUsedOpus || !lastMp3Src) return
-		controller.onErrorFallback()
-		sessionOpusDisabled = true
-		lastUsedOpus = false
-		activeAudioFormat = 'mp3'
-		trackAudioOpusFallback({
-			qariId: lastTrack?.qariId,
-			surahId: lastTrack?.surahId,
-			streamDefault
-		})
-		node.src = lastMp3Src
-		node.currentTime = 0
-		if (lastPlaying) safePlay()
+		if (lastUsedOpus && lastMp3Src) {
+			controller.onErrorFallback()
+			sessionOpusDisabled = true
+			lastUsedOpus = false
+			activeAudioFormat = 'mp3'
+			trackAudioOpusFallback({
+				qariId: activeTrack?.qariId,
+				surahId: activeTrack?.surahId,
+				streamDefault
+			})
+			node.src = lastMp3Src
+			node.currentTime = 0
+			if (lastPlaying) safePlayNode(node)
+			return
+		}
+
+		const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false
+		setPlaying(false)
+		emitFailureOnce(getMediaErrorType(node.error, isOffline))
 	}
 
 	node.addEventListener('error', onError)
@@ -371,27 +469,31 @@ const attachAudio = (node) => {
 		const track = state.queue[state.index]
 		if (!track) return
 
-		if (track.key !== lastKey) {
+		const isNewPlayRequest = track.key !== lastKey || state.playSeq !== lastPlaySeq
+		if (isNewPlayRequest) {
 			controller.onBeforeTrackChange()
-			lastTrack = track
+			activeTrack = track
+			activeStartSource = state.startSource
+			activePlaySeq = state.playSeq
+			startedPlaySeq = -1
+			failedPlaySeq = -1
+			loopNumber = 1
+			isInternalLoopRestart = false
 			lastMp3Src = track.src
 			const nextSrc = pickSrc(track.src)
 			lastUsedOpus = nextSrc !== track.src
 			activeAudioFormat = lastUsedOpus ? 'opus' : 'mp3'
-			startedTrackKey = ''
 			node.src = nextSrc
 			node.currentTime = 0
 			lastKey = track.key
-			if (state.playing) safePlay()
-		}
-
-		if (state.repeat !== lastRepeat) {
-			node.loop = state.repeat
-			lastRepeat = state.repeat
+			lastPlaySeq = state.playSeq
+			lastPlaying = state.playing
+			if (state.playing) safePlayNode(node)
+			return
 		}
 
 		if (state.playing !== lastPlaying) {
-			if (state.playing) safePlay()
+			if (state.playing) safePlayNode(node)
 			else node.pause()
 			lastPlaying = state.playing
 		}
@@ -402,6 +504,7 @@ const attachAudio = (node) => {
 		controller.destroy()
 		if (listeningController === controller) listeningController = null
 		if (audio === node) audio = null
+		activeTrack = null
 	}
 }
 </script>

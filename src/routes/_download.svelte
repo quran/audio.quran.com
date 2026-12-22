@@ -14,8 +14,8 @@
 		qariId: qari?.id,
 		qariName: qari?.name,
 		surahId: surah?.id,
-		surahName: surah?.name?.simple,
-		source
+		surahName: formatSurahName(surah),
+		startSource: source
 	})}>Download</a
 			>
 		{:else}
@@ -28,7 +28,7 @@
 
 <script>
 import BrandHeader from '$lib/BrandHeader.svelte'
-import { trackAudioDownloadClick } from '$lib/analytics/events.js'
+import { formatSurahName, trackAudioDownloadClick } from '$lib/analytics/events.js'
 
 /** @type {{ audioFile: any, qaris: any[], surahs: any[], source?: 'download_page' | 'stream_page' }} */
 let { audioFile, qaris, surahs, source = 'download_page' } = $props()

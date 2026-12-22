@@ -142,7 +142,7 @@
 							<div class="flex justify-end gap-[5px]">
 								<a
 									class="{pillBase} {isActive(t) ? 'visible' : ''} pointer-events-auto"
-									href={resolve('/')}
+									href={resolve('/sura/[id]', { id: String(t.surahId) })}
 									onclick={() =>
 	trackSurahOtherQarisClick({
 		qariId: t.qariId,
@@ -165,7 +165,7 @@
 	trackSurahReadClick({
 		qariId: t.qariId,
 		surahId: t.surahId,
-		source: 'qari_page'
+		startSource: 'qari_page'
 	})}
 								>
 									<Book
@@ -186,7 +186,7 @@
 		qariName: t.qariName,
 		surahId: t.surahId,
 		surahName: t.surahTitle,
-		source: 'qari_page'
+		startSource: 'qari_page'
 	})}
 								>
 									<Download
@@ -235,6 +235,7 @@ import { Book, CirclePlay, Download, Network, Shuffle, Square, Users } from '@lu
 import { player, setQueue, toggleRandom } from '../../../stores/audio.js'
 import { resolve } from '$app/paths'
 import {
+	formatSurahName,
 	trackAudioDownloadClick,
 	trackQariDescriptionLinkClick,
 	trackQariShufflePlay,
@@ -290,17 +291,16 @@ let flatQueue = $derived(
 		g.files.map((f) => {
 			const s = surahById[f.surah_id]
 			const simple = s?.name?.simple || `Surah ${f.surah_id}`
-			const english = s?.name?.english
-			const surahTitle = english ? `${simple} (${english})` : simple
+			const surahTitle = formatSurahName(s) ?? simple
 			const src = `https://download.quranicaudio.com/quran/${data.qari.relative_path}${f.file_name}`
 			return {
 				key: `qari:${data.id}:${f.surah_id}:${f.file_name}`,
 				surahId: f.surah_id,
+				surahAyahCount: s?.ayah ?? undefined,
 				qariId: data.id,
 				qariName: data.qari.name,
 				sectionId: data.qari.section_id ?? undefined,
 				sectionName,
-				source: /** @type {'qari_page'} */ ('qari_page'),
 				src,
 				surahTitle,
 				title: `${data.qari.name} ${surahTitle}`,
@@ -331,8 +331,7 @@ let queue = $derived(
 	surahGroups.map((g) => {
 		const s = surahById[g.surahId]
 		const simple = s?.name?.simple || `Surah ${g.surahId}`
-		const english = s?.name?.english
-		const surahTitle = english ? `${simple} (${english})` : simple
+		const surahTitle = formatSurahName(s) ?? simple
 		const mp3Href = `https://download.quranicaudio.com/quran/${data.qari.relative_path}${pad3(g.surahId)}.mp3`
 		return {
 			key: `qari:${data.id}:${g.surahId}`,
@@ -388,7 +387,7 @@ const toggleShuffle = () => {
 
 	toggleRandom()
 	const index = Math.floor(Math.random() * queue.length)
-	if (queue[index]) setQueue(flatQueue, queue[index].startIndex, true)
+	if (queue[index]) setQueue(flatQueue, queue[index].startIndex, true, 'shuffle_play')
 }
 
 const play = (index) => {
@@ -399,8 +398,8 @@ const play = (index) => {
 		qariName: track.qariName,
 		surahId: track.surahId,
 		surahName: track.surahTitle,
-		source: 'qari_page'
+		startSource: 'qari_page'
 	})
-	setQueue(flatQueue, track.startIndex, true)
+	setQueue(flatQueue, track.startIndex, true, 'surah_row')
 }
 </script>

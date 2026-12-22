@@ -233,6 +233,9 @@ const loadGtag = () => {
 		}
 	}
 
+	// Set send_page_view=false globally BEFORE gtag('js', ...) so Google Tag's
+	// automatic __gct container config on gtm.js does not emit an extra page_view.
+	window.gtag('set', { send_page_view: false })
 	window.gtag('js', new Date())
 	window.gtag('config', measurementId, {
 		send_page_view: false,

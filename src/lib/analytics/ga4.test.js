@@ -14,13 +14,20 @@ import {
 } from './ga4.js'
 import {
 	ANALYTICS_EVENTS,
+	formatSurahName,
+	formatSurahRange,
 	getDestinationHost,
+	getMediaErrorType,
 	getPlaybackSpeed,
 	trackAudioDownloadClick,
 	trackAudioListeningTime,
+	trackAudioPlaybackCompleted,
+	trackAudioPlaybackFailed,
 	trackAudioPlaybackStarted,
 	trackAudioPlayerPlayPause,
-	trackQariSelected
+	trackQariSelected,
+	trackSurahPlayClick,
+	trackSurahReadClick
 } from './events.js'
 
 /**
@@ -197,26 +204,27 @@ test('deferred loading waits for user interaction or load+idle and flushes queue
 		assert.equal(env.appendedScripts[0].fetchPriority, 'low')
 
 		const calls = readCalls(env.mockWindow.dataLayer)
-		assert.equal(calls[0][0], 'js')
-		assert.equal(calls[1][0], 'config')
-		assert.equal(calls[1][1], 'G-5RR310N97F')
-		assert.equal(calls[1][2].send_page_view, false)
-		assert.equal(calls[1][2].debug_mode, true)
-		assert.equal(calls[1][2].page_location, 'https://quranicaudio.com/quran/7?utm_source=quran_com')
-		assert.equal(calls[1][2].page_referrer, 'https://quran.com/1')
+		assert.deepEqual(calls[0], ['set', { send_page_view: false }])
+		assert.equal(calls[1][0], 'js')
+		assert.equal(calls[2][0], 'config')
+		assert.equal(calls[2][1], 'G-5RR310N97F')
+		assert.equal(calls[2][2].send_page_view, false)
+		assert.equal(calls[2][2].debug_mode, true)
+		assert.equal(calls[2][2].page_location, 'https://quranicaudio.com/quran/7?utm_source=quran_com')
+		assert.equal(calls[2][2].page_referrer, 'https://quran.com/1')
 
 		// Queued page_view sets context and emits page_view
-		assert.equal(calls[2][0], 'set')
-		assert.equal(calls[2][1].page_path, '/quran/7')
-		assert.equal(calls[3][0], 'event')
-		assert.equal(calls[3][1], 'page_view')
-		assert.equal(calls[3][2].page_type, 'qari')
-		assert.equal(calls[3][2].page_referrer, 'https://quran.com/1')
+		assert.equal(calls[3][0], 'set')
+		assert.equal(calls[3][1].page_path, '/quran/7')
+		assert.equal(calls[4][0], 'event')
+		assert.equal(calls[4][1], 'page_view')
+		assert.equal(calls[4][2].page_type, 'qari')
+		assert.equal(calls[4][2].page_referrer, 'https://quran.com/1')
 
 		// Queued custom event flushed in order
-		assert.equal(calls[4][0], 'event')
-		assert.equal(calls[4][1], 'qari_selected')
-		assert.deepEqual(calls[4][2], {
+		assert.equal(calls[5][0], 'event')
+		assert.equal(calls[5][1], 'qari_selected')
+		assert.deepEqual(calls[5][2], {
 			qari_id: 7,
 			qari_name: 'Mishary Rashid',
 			section_id: 1,
@@ -241,7 +249,7 @@ test('deferred loading triggers via window load + requestIdleCallback when user 
 		assert.equal(env.appendedScripts.length, 1)
 
 		const calls = readCalls(env.mockWindow.dataLayer)
-		assert.equal(calls[1][2].debug_mode, undefined)
+		assert.equal(calls[2][2].debug_mode, undefined)
 	} finally {
 		env.restore()
 	}
@@ -263,7 +271,7 @@ test('SPA logPageView updates gtag context and records internal referrer after i
 		})
 
 		const calls = readCalls(env.mockWindow.dataLayer)
-		const setCall = calls.find((c) => c[0] === 'set')
+		const setCall = calls.find((c) => c[0] === 'set' && c[1]?.page_path)
 		const pageViewCall = calls.find((c) => c[0] === 'event' && c[1] === 'page_view')
 
 		assert.deepEqual(setCall?.[1], {
@@ -325,7 +333,12 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 			qariId: 7,
 			qariName: 'Mishary',
 			surahId: 1,
-			surahName: 'Al-Fatihah',
+			surahName: 'Al-Fatihah (The Opener)',
+			range: formatSurahRange(1, 7),
+			startSource: 'surah_row',
+			playbackSpeed: '1x',
+			repeat: true,
+			loopNumber: 2,
 			audioFormat: 'opus',
 			streamDefault: 'auto'
 		})
@@ -333,8 +346,8 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 			qariId: 7,
 			qariName: 'Mishary',
 			surahId: 1,
-			surahName: 'Al-Fatihah',
-			source: 'qari_page'
+			surahName: 'Al-Fatihah (The Opener)',
+			startSource: 'qari_page'
 		})
 		trackAudioListeningTime({
 			durationSeconds: 30,
@@ -344,10 +357,11 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 			sectionId: 4,
 			sectionName: 'Recitations with Translations',
 			surahId: 2,
-			surahName: 'Al-Baqarah',
+			surahName: 'Al-Baqarah (The Cow)',
+			range: formatSurahRange(2, 286),
 			audioFormat: 'opus',
 			streamDefault: 'auto',
-			source: 'qari_page',
+			startSource: 'surah_row',
 			startPositionSec: 15.2,
 			endPositionSec: 45.8,
 			trackDurationSec: 100.4,
@@ -363,10 +377,48 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 			surahId: 2,
 			audioFormat: 'mp3'
 		})
+		trackAudioPlaybackCompleted({
+			qariId: 5,
+			qariName: 'Mishary',
+			surahId: 108,
+			surahName: 'Al-Kawthar (The Abundance)',
+			range: formatSurahRange(108, 3),
+			durationSec: 12.8,
+			audioFormat: 'opus',
+			repeat: true,
+			loopNumber: 3
+		})
+		trackAudioPlaybackFailed({
+			errorType: 'network',
+			qariId: 5,
+			qariName: 'Mishary',
+			surahId: 2,
+			surahName: 'Al-Baqarah (The Cow)',
+			range: formatSurahRange(2, 286),
+			audioFormat: 'mp3',
+			streamDefault: 'auto'
+		})
+		trackSurahPlayClick({
+			qariId: 5,
+			qariName: 'Mishary',
+			surahId: 1,
+			surahName: 'Al-Fatihah (The Opener)',
+			startSource: 'qari_page'
+		})
+		trackSurahReadClick({
+			qariId: 5,
+			surahId: 1,
+			startSource: 'qari_page'
+		})
 
 		const events = readCalls(env.mockWindow.dataLayer)
 			.filter((c) => c[0] === 'event')
 			.map((c) => ({ name: c[1], params: c[2] }))
+
+		// Never emit reserved GA4 `source` param on any event
+		for (const ev of events) {
+			assert.equal('source' in ev.params, false, `Event ${ev.name} must not send reserved "source"`)
+		}
 
 		assert.deepEqual(events[0], { name: 'sample_action_clicked', params: { count: 2 } })
 		assert.deepEqual(events[1], { name: 'already_clicked', params: { ok: true } })
@@ -391,7 +443,15 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 				qari_id: 7,
 				qari_name: 'Mishary',
 				surah_id: 1,
-				surah_name: 'Al-Fatihah',
+				surah_number: 1,
+				surah_name: 'Al-Fatihah (The Opener)',
+				range: '1:1-1:7',
+				start_source: 'surah_row',
+				playback_speed: '1x',
+				repeat: true,
+				repeat_range_count: -1,
+				repeat_each_verse_count: 1,
+				loop_number: 2,
 				audio_format: 'opus',
 				stream_default: 'auto'
 			}
@@ -402,8 +462,8 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 				qari_id: 7,
 				qari_name: 'Mishary',
 				surah_id: 1,
-				surah_name: 'Al-Fatihah',
-				source: 'qari_page'
+				surah_name: 'Al-Fatihah (The Opener)',
+				start_source: 'qari_page'
 			}
 		})
 		assert.deepEqual(events[6], {
@@ -418,10 +478,11 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 				audio_type: 'translation_audio',
 				surah_id: 2,
 				surah_number: 2,
-				surah_name: 'Al-Baqarah',
+				surah_name: 'Al-Baqarah (The Cow)',
+				range: '2:1-2:286',
 				audio_format: 'opus',
 				stream_default: 'auto',
-				source: 'qari_page',
+				start_source: 'surah_row',
 				start_position_sec: 15,
 				end_position_sec: 45,
 				track_duration_sec: 100,
@@ -432,7 +493,54 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 				flush_reason: 'checkpoint'
 			}
 		})
-		assert.equal(events.length, 7)
+		assert.deepEqual(events[7], {
+			name: 'audio_playback_completed',
+			params: {
+				qari_id: 5,
+				qari_name: 'Mishary',
+				surah_id: 108,
+				surah_number: 108,
+				surah_name: 'Al-Kawthar (The Abundance)',
+				range: '108:1-108:3',
+				duration_sec: 13,
+				audio_format: 'opus',
+				repeat: true,
+				loop_number: 3
+			}
+		})
+		assert.deepEqual(events[8], {
+			name: 'audio_playback_failed',
+			params: {
+				error_type: 'network',
+				qari_id: 5,
+				qari_name: 'Mishary',
+				surah_id: 2,
+				surah_number: 2,
+				surah_name: 'Al-Baqarah (The Cow)',
+				range: '2:1-2:286',
+				audio_format: 'mp3',
+				stream_default: 'auto'
+			}
+		})
+		assert.deepEqual(events[9], {
+			name: 'surah_play_clicked',
+			params: {
+				qari_id: 5,
+				qari_name: 'Mishary',
+				surah_id: 1,
+				surah_name: 'Al-Fatihah (The Opener)',
+				start_source: 'qari_page'
+			}
+		})
+		assert.deepEqual(events[10], {
+			name: 'surah_read_clicked',
+			params: {
+				qari_id: 5,
+				surah_id: 1,
+				start_source: 'qari_page'
+			}
+		})
+		assert.equal(events.length, 11)
 	} finally {
 		env.restore()
 	}
@@ -479,6 +587,26 @@ test('getDestinationHost resolves absolute and relative URLs safely', () => {
 	assert.equal(getDestinationHost('https://quran.com/1'), 'quran.com')
 	assert.equal(getDestinationHost('/quran/7'), 'quranicaudio.com')
 	assert.equal(getDestinationHost(''), '')
+})
+
+test('formatSurahRange, formatSurahName, and getMediaErrorType handle valid and edge inputs', () => {
+	assert.equal(formatSurahRange(2, 286), '2:1-2:286')
+	assert.equal(formatSurahRange(0, 7), undefined)
+	assert.equal(formatSurahRange(1, undefined), undefined)
+
+	assert.equal(
+		formatSurahName({ id: 2, name: { simple: 'Al-Baqarah', english: 'The Cow' } }),
+		'Al-Baqarah (The Cow)'
+	)
+	assert.equal(formatSurahName({ id: 2, name: { simple: 'Al-Baqarah' } }), 'Al-Baqarah')
+	assert.equal(formatSurahName(null), undefined)
+
+	assert.equal(getMediaErrorType({ code: 4 }, true), 'network')
+	assert.equal(getMediaErrorType({ code: 1 }, false), 'aborted')
+	assert.equal(getMediaErrorType({ code: 2 }, false), 'network')
+	assert.equal(getMediaErrorType({ code: 3 }, false), 'decode')
+	assert.equal(getMediaErrorType({ code: 4 }, false), 'src_not_supported')
+	assert.equal(getMediaErrorType(null, false), 'unknown')
 })
 
 test('contract: every event name in ANALYTICS_EVENTS is valid GA4 snake_case and <= 40 chars', () => {
