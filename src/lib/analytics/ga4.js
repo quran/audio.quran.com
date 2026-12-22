@@ -85,13 +85,15 @@ export const sanitizeParams = (rawParams) => {
 export const getPageType = (pathname, isError = false) => {
 	if (isError) return 'error'
 	if (!pathname || pathname === '/') return 'home'
-	if (pathname === '/qaris') return 'qaris'
-	if (pathname.startsWith('/section/')) return 'section'
-	if (pathname.startsWith('/quran/')) return 'qari'
-	if (pathname.startsWith('/sura/')) return 'surah'
-	if (pathname.startsWith('/download/')) return 'download'
-	if (pathname.startsWith('/stream.m3u/')) return 'stream'
-	if (pathname === '/about') return 'about'
+	const normalized = pathname.replace(/\/+$/, '') || '/'
+	if (normalized === '/') return 'home'
+	if (normalized === '/qaris') return 'qaris'
+	if (normalized.startsWith('/section/')) return 'section'
+	if (normalized.startsWith('/quran/')) return 'qari'
+	if (normalized === '/sura' || normalized.startsWith('/sura/')) return 'surah'
+	if (normalized.startsWith('/download/')) return 'download'
+	if (normalized.startsWith('/stream.m3u/')) return 'stream'
+	if (normalized === '/about') return 'about'
 	return 'other'
 }
 
