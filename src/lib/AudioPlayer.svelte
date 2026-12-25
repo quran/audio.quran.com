@@ -125,6 +125,7 @@ import {
 	formatSurahRange,
 	getMediaErrorType,
 	getPlaybackSpeed,
+	resolveMediaError,
 	trackAudioOpusFallback,
 	trackAudioPlaybackCompleted,
 	trackAudioPlaybackFailed,
@@ -146,6 +147,8 @@ let listeningController = null
 let activeTrack = null
 /** @type {import('./analytics/events.js').PlaybackStartSource | undefined} */
 let activeStartSource = undefined
+/** @type {import('./analytics/events.js').StartPage | undefined} */
+let activeStartPage = undefined
 let sessionOpusDisabled = false
 /** @type {'opus' | 'mp3'} */
 let activeAudioFormat = 'mp3'
@@ -175,12 +178,9 @@ const isAudioLoaded = () =>
 		((Number.isFinite(audio.duration) && audio.duration > 0) || $player.duration > 0)
 	)
 
-const emitFailureOnce = (errorType) => {
-	if (!activeTrack || failedPlaySeq === activePlaySeq) return
-	failedPlaySeq = activePlaySeq
-	listeningController?.onErrorFailure()
-	trackAudioPlaybackFailed({
-		errorType,
+const captureFailureSnapshot = () => {
+	if (!activeTrack) return null
+	return {
 		qariId: activeTrack.qariId,
 		qariName: activeTrack.qariName,
 		surahId: activeTrack.surahId,
@@ -188,6 +188,22 @@ const emitFailureOnce = (errorType) => {
 		range: getTrackRange(activeTrack),
 		audioFormat: activeAudioFormat,
 		streamDefault
+	}
+}
+
+/**
+ * @param {import('./analytics/events.js').AudioPlaybackErrorType} errorType
+ * @param {number} [httpStatus]
+ */
+const emitFailureOnce = (errorType, httpStatus = undefined) => {
+	const snapshot = captureFailureSnapshot()
+	if (!snapshot || failedPlaySeq === activePlaySeq) return
+	failedPlaySeq = activePlaySeq
+	listeningController?.onErrorFailure()
+	trackAudioPlaybackFailed({
+		errorType,
+		httpStatus,
+		...snapshot
 	})
 }
 
@@ -329,6 +345,7 @@ const onAudioPlay = () => {
 			surahName: track.surahTitle,
 			range: getTrackRange(track),
 			startSource: activeStartSource,
+			startPage: activeStartPage,
 			playbackSpeed: getPlaybackSpeed(audio?.playbackRate),
 			repeat: $player.repeat,
 			loopNumber,
@@ -402,6 +419,9 @@ const attachAudio = (node) => {
 	let lastPlaying = false
 	let lastMp3Src = ''
 	let lastUsedOpus = false
+	let destroyed = false
+	/** @type {Set<AbortController>} */
+	const pendingErrorProbes = new Set()
 
 	const getAudioTimeSeconds = () => {
 		const t = node.currentTime
@@ -429,10 +449,12 @@ const attachAudio = (node) => {
 				audioFormat: activeAudioFormat,
 				streamDefault,
 				startSource: activeStartSource,
+				startPage: activeStartPage,
 				playbackSpeed: getPlaybackSpeed(node.playbackRate),
 				trackDurationSec,
 				repeat: $player.repeat,
 				shuffle: $player.random,
+				loopNumber,
 				isBackground: typeof document !== 'undefined' && document.visibilityState === 'hidden',
 				audioTimeSeconds
 			}
@@ -460,7 +482,44 @@ const attachAudio = (node) => {
 
 		const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false
 		setPlaying(false)
-		emitFailureOnce(getMediaErrorType(node.error, isOffline))
+
+		const snapshot = captureFailureSnapshot()
+		if (!snapshot || failedPlaySeq === activePlaySeq) return
+		failedPlaySeq = activePlaySeq
+		listeningController?.onErrorFailure()
+
+		const mediaError = node.error
+		const baseType = getMediaErrorType(mediaError, isOffline)
+		const failedSrc = node.currentSrc || node.src
+
+		if (baseType !== 'src_not_supported' || !failedSrc || typeof fetch !== 'function') {
+			trackAudioPlaybackFailed({
+				errorType: baseType,
+				...snapshot
+			})
+			return
+		}
+
+		const abortController = typeof AbortController === 'function' ? new AbortController() : null
+		if (abortController) pendingErrorProbes.add(abortController)
+
+		void resolveMediaError({
+			mediaError,
+			src: failedSrc,
+			isOffline,
+			signal: abortController?.signal
+		})
+			.then(({ errorType, httpStatus }) => {
+				if (destroyed) return
+				trackAudioPlaybackFailed({
+					errorType,
+					httpStatus,
+					...snapshot
+				})
+			})
+			.finally(() => {
+				if (abortController) pendingErrorProbes.delete(abortController)
+			})
 	}
 
 	node.addEventListener('error', onError)
@@ -474,6 +533,7 @@ const attachAudio = (node) => {
 			controller.onBeforeTrackChange()
 			activeTrack = track
 			activeStartSource = state.startSource
+			activeStartPage = state.startPage
 			activePlaySeq = state.playSeq
 			startedPlaySeq = -1
 			failedPlaySeq = -1
@@ -499,6 +559,9 @@ const attachAudio = (node) => {
 		}
 	})
 	return () => {
+		destroyed = true
+		for (const ac of pendingErrorProbes) ac.abort()
+		pendingErrorProbes.clear()
 		node.removeEventListener('error', onError)
 		unsub()
 		controller.destroy()

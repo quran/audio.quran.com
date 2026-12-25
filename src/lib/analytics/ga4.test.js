@@ -10,15 +10,18 @@ import {
 	logEvent,
 	logPageView,
 	logValueChange,
-	sanitizeParams
+	sanitizeParams,
+	TRACKING_VERSION
 } from './ga4.js'
 import {
 	ANALYTICS_EVENTS,
 	formatSurahName,
 	formatSurahRange,
 	getDestinationHost,
+	getHttpAudioErrorType,
 	getMediaErrorType,
 	getPlaybackSpeed,
+	resolveMediaError,
 	trackAudioDownloadClick,
 	trackAudioListeningTime,
 	trackAudioPlaybackCompleted,
@@ -204,7 +207,10 @@ test('deferred loading waits for user interaction or load+idle and flushes queue
 		assert.equal(env.appendedScripts[0].fetchPriority, 'low')
 
 		const calls = readCalls(env.mockWindow.dataLayer)
-		assert.deepEqual(calls[0], ['set', { send_page_view: false }])
+		assert.deepEqual(calls[0], [
+			'set',
+			{ send_page_view: false, tracking_version: TRACKING_VERSION }
+		])
 		assert.equal(calls[1][0], 'js')
 		assert.equal(calls[2][0], 'config')
 		assert.equal(calls[2][1], 'G-5RR310N97F')
@@ -220,6 +226,7 @@ test('deferred loading waits for user interaction or load+idle and flushes queue
 		assert.equal(calls[4][1], 'page_view')
 		assert.equal(calls[4][2].page_type, 'qari')
 		assert.equal(calls[4][2].page_referrer, 'https://quran.com/1')
+		assert.equal(calls[4][2].tracking_version, TRACKING_VERSION)
 
 		// Queued custom event flushed in order
 		assert.equal(calls[5][0], 'event')
@@ -228,7 +235,8 @@ test('deferred loading waits for user interaction or load+idle and flushes queue
 			qari_id: 7,
 			qari_name: 'Mishary Rashid',
 			section_id: 1,
-			group: 'M'
+			group: 'M',
+			tracking_version: TRACKING_VERSION
 		})
 	} finally {
 		env.restore()
@@ -284,7 +292,8 @@ test('SPA logPageView updates gtag context and records internal referrer after i
 			page_location: 'https://quranicaudio.com/sura/1',
 			page_title: 'Surah Al-Fatihah - QuranicAudio.com',
 			page_referrer: 'https://quranicaudio.com/',
-			page_type: 'surah'
+			page_type: 'surah',
+			tracking_version: TRACKING_VERSION
 		})
 	} finally {
 		env.restore()
@@ -336,6 +345,7 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 			surahName: 'Al-Fatihah (The Opener)',
 			range: formatSurahRange(1, 7),
 			startSource: 'surah_row',
+			startPage: 'qari_page',
 			playbackSpeed: '1x',
 			repeat: true,
 			loopNumber: 2,
@@ -347,7 +357,7 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 			qariName: 'Mishary',
 			surahId: 1,
 			surahName: 'Al-Fatihah (The Opener)',
-			startSource: 'qari_page'
+			startPage: 'qari_page'
 		})
 		trackAudioListeningTime({
 			durationSeconds: 30,
@@ -362,11 +372,13 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 			audioFormat: 'opus',
 			streamDefault: 'auto',
 			startSource: 'surah_row',
+			startPage: 'qari_page',
 			startPositionSec: 15.2,
 			endPositionSec: 45.8,
 			trackDurationSec: 100.4,
 			repeat: false,
 			shuffle: true,
+			loopNumber: 2,
 			isBackground: true,
 			flushReason: 'checkpoint'
 		})
@@ -389,7 +401,8 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 			loopNumber: 3
 		})
 		trackAudioPlaybackFailed({
-			errorType: 'network',
+			errorType: 'not_found',
+			httpStatus: 404,
 			qariId: 5,
 			qariName: 'Mishary',
 			surahId: 2,
@@ -403,28 +416,49 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 			qariName: 'Mishary',
 			surahId: 1,
 			surahName: 'Al-Fatihah (The Opener)',
-			startSource: 'qari_page'
+			startSource: 'surah_row',
+			startPage: 'qari_page'
 		})
 		trackSurahReadClick({
 			qariId: 5,
 			surahId: 1,
-			startSource: 'qari_page'
+			startPage: 'qari_page'
 		})
 
 		const events = readCalls(env.mockWindow.dataLayer)
 			.filter((c) => c[0] === 'event')
 			.map((c) => ({ name: c[1], params: c[2] }))
 
-		// Never emit reserved GA4 `source` param on any event
+		// Enforce GA4 contracts on every emitted event
 		for (const ev of events) {
 			assert.equal('source' in ev.params, false, `Event ${ev.name} must not send reserved "source"`)
+			assert.equal(
+				ev.params.tracking_version,
+				TRACKING_VERSION,
+				`Event ${ev.name} must carry tracking_version`
+			)
+			assert.ok(
+				Object.keys(ev.params).length <= 25,
+				`Event ${ev.name} exceeds GA4 25-param limit (${Object.keys(ev.params).length})`
+			)
 		}
 
-		assert.deepEqual(events[0], { name: 'sample_action_clicked', params: { count: 2 } })
-		assert.deepEqual(events[1], { name: 'already_clicked', params: { ok: true } })
+		assert.deepEqual(events[0], {
+			name: 'sample_action_clicked',
+			params: { count: 2, tracking_version: TRACKING_VERSION }
+		})
+		assert.deepEqual(events[1], {
+			name: 'already_clicked',
+			params: { ok: true, tracking_version: TRACKING_VERSION }
+		})
 		assert.deepEqual(events[2], {
 			name: 'playback_mode_change',
-			params: { current_value: false, new_value: true, qari_id: 7 }
+			params: {
+				current_value: false,
+				new_value: true,
+				qari_id: 7,
+				tracking_version: TRACKING_VERSION
+			}
 		})
 		assert.deepEqual(events[3], {
 			name: 'audio_player_pause_clicked',
@@ -434,7 +468,8 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 				surah_id: 1,
 				surah_name: 'Al-Fatihah',
 				current_time_sec: 13,
-				duration_sec: 45
+				duration_sec: 45,
+				tracking_version: TRACKING_VERSION
 			}
 		})
 		assert.deepEqual(events[4], {
@@ -447,13 +482,15 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 				surah_name: 'Al-Fatihah (The Opener)',
 				range: '1:1-1:7',
 				start_source: 'surah_row',
+				start_page: 'qari_page',
 				playback_speed: '1x',
 				repeat: true,
 				repeat_range_count: -1,
 				repeat_each_verse_count: 1,
 				loop_number: 2,
 				audio_format: 'opus',
-				stream_default: 'auto'
+				stream_default: 'auto',
+				tracking_version: TRACKING_VERSION
 			}
 		})
 		assert.deepEqual(events[5], {
@@ -463,7 +500,8 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 				qari_name: 'Mishary',
 				surah_id: 1,
 				surah_name: 'Al-Fatihah (The Opener)',
-				start_source: 'qari_page'
+				start_page: 'qari_page',
+				tracking_version: TRACKING_VERSION
 			}
 		})
 		assert.deepEqual(events[6], {
@@ -483,14 +521,17 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 				audio_format: 'opus',
 				stream_default: 'auto',
 				start_source: 'surah_row',
+				start_page: 'qari_page',
 				start_position_sec: 15,
 				end_position_sec: 45,
 				track_duration_sec: 100,
 				progress_percent: 46,
 				repeat: false,
 				shuffle: true,
+				loop_number: 2,
 				is_background: true,
-				flush_reason: 'checkpoint'
+				flush_reason: 'checkpoint',
+				tracking_version: TRACKING_VERSION
 			}
 		})
 		assert.deepEqual(events[7], {
@@ -505,13 +546,15 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 				duration_sec: 13,
 				audio_format: 'opus',
 				repeat: true,
-				loop_number: 3
+				loop_number: 3,
+				tracking_version: TRACKING_VERSION
 			}
 		})
 		assert.deepEqual(events[8], {
 			name: 'audio_playback_failed',
 			params: {
-				error_type: 'network',
+				error_type: 'not_found',
+				http_status: 404,
 				qari_id: 5,
 				qari_name: 'Mishary',
 				surah_id: 2,
@@ -519,7 +562,8 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 				surah_name: 'Al-Baqarah (The Cow)',
 				range: '2:1-2:286',
 				audio_format: 'mp3',
-				stream_default: 'auto'
+				stream_default: 'auto',
+				tracking_version: TRACKING_VERSION
 			}
 		})
 		assert.deepEqual(events[9], {
@@ -529,7 +573,9 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 				qari_name: 'Mishary',
 				surah_id: 1,
 				surah_name: 'Al-Fatihah (The Opener)',
-				start_source: 'qari_page'
+				start_source: 'surah_row',
+				start_page: 'qari_page',
+				tracking_version: TRACKING_VERSION
 			}
 		})
 		assert.deepEqual(events[10], {
@@ -537,7 +583,8 @@ test('logButtonClick, logValueChange, and domain helpers emit expected event sha
 			params: {
 				qari_id: 5,
 				surah_id: 1,
-				start_source: 'qari_page'
+				start_page: 'qari_page',
+				tracking_version: TRACKING_VERSION
 			}
 		})
 		assert.equal(events.length, 11)
@@ -607,6 +654,90 @@ test('formatSurahRange, formatSurahName, and getMediaErrorType handle valid and 
 	assert.equal(getMediaErrorType({ code: 3 }, false), 'decode')
 	assert.equal(getMediaErrorType({ code: 4 }, false), 'src_not_supported')
 	assert.equal(getMediaErrorType(null, false), 'unknown')
+
+	assert.equal(getHttpAudioErrorType(404), 'not_found')
+	assert.equal(getHttpAudioErrorType(410), 'not_found')
+	assert.equal(getHttpAudioErrorType(500), 'network')
+	assert.equal(getHttpAudioErrorType(503), 'network')
+	assert.equal(getHttpAudioErrorType(408), 'network')
+	assert.equal(getHttpAudioErrorType(429), 'network')
+	assert.equal(getHttpAudioErrorType(200), 'src_not_supported')
+	assert.equal(getHttpAudioErrorType(403), 'src_not_supported')
+})
+
+test('resolveMediaError distinguishes missing 404/410 audio files from unsupported formats via HEAD', async () => {
+	/** @type {Array<{ url: unknown, init: RequestInit | undefined }>} */
+	const calls = []
+	const makeFetch = (status) => /** @type {typeof fetch} */ async (url, init) => {
+		calls.push({ url, init })
+		return /** @type {Response} */ ({ status })
+	}
+
+	const missing = await resolveMediaError({
+		mediaError: { code: 4 },
+		src: 'https://download.quranicaudio.com/quran/test/999.mp3',
+		isOffline: false,
+		fetchFn: makeFetch(404)
+	})
+	assert.deepEqual(missing, { errorType: 'not_found', httpStatus: 404 })
+	assert.equal(calls.length, 1)
+	assert.equal(calls[0].url, 'https://download.quranicaudio.com/quran/test/999.mp3')
+	assert.equal(calls[0].init?.method, 'HEAD')
+
+	const gone = await resolveMediaError({
+		mediaError: { code: 4 },
+		src: 'https://download.quranicaudio.com/quran/test/998.mp3',
+		isOffline: false,
+		fetchFn: makeFetch(410)
+	})
+	assert.deepEqual(gone, { errorType: 'not_found', httpStatus: 410 })
+
+	const unsupported = await resolveMediaError({
+		mediaError: { code: 4 },
+		src: 'https://download.quranicaudio.com/quran/test/001.mp3',
+		isOffline: false,
+		fetchFn: makeFetch(200)
+	})
+	assert.deepEqual(unsupported, { errorType: 'src_not_supported', httpStatus: 200 })
+
+	const serverErr = await resolveMediaError({
+		mediaError: { code: 4 },
+		src: 'https://download.quranicaudio.com/quran/test/001.mp3',
+		isOffline: false,
+		fetchFn: makeFetch(503)
+	})
+	assert.deepEqual(serverErr, { errorType: 'network', httpStatus: 503 })
+
+	const rejected = await resolveMediaError({
+		mediaError: { code: 4 },
+		src: 'https://download.quranicaudio.com/quran/test/001.mp3',
+		isOffline: false,
+		fetchFn: /** @type {typeof fetch} */ (
+			async () => {
+				throw new TypeError('Failed to fetch')
+			}
+		)
+	})
+	assert.deepEqual(rejected, { errorType: 'src_not_supported' })
+
+	// Non-code-4 and offline errors must not trigger a HEAD probe
+	const callsBefore = calls.length
+	const decodeErr = await resolveMediaError({
+		mediaError: { code: 3 },
+		src: 'https://download.quranicaudio.com/quran/test/001.mp3',
+		isOffline: false,
+		fetchFn: makeFetch(404)
+	})
+	assert.deepEqual(decodeErr, { errorType: 'decode' })
+
+	const offlineErr = await resolveMediaError({
+		mediaError: { code: 4 },
+		src: 'https://download.quranicaudio.com/quran/test/999.mp3',
+		isOffline: true,
+		fetchFn: makeFetch(404)
+	})
+	assert.deepEqual(offlineErr, { errorType: 'network' })
+	assert.equal(calls.length, callsBefore)
 })
 
 test('contract: every event name in ANALYTICS_EVENTS is valid GA4 snake_case and <= 40 chars', () => {

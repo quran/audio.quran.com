@@ -25,10 +25,12 @@ const makeSnapshot = (overrides = {}) => ({
 	audioFormat: 'opus',
 	streamDefault: 'auto',
 	startSource: 'surah_row',
+	startPage: 'qari_page',
 	playbackSpeed: '1x',
 	trackDurationSec: 3600,
 	repeat: false,
 	shuffle: false,
+	loopNumber: 1,
 	isBackground: false,
 	audioTimeSeconds: 0,
 	...overrides
@@ -56,8 +58,11 @@ const createControllerHarness = (initialState = {}) => {
 		streamDefault: 'auto',
 		/** @type {import('./events.js').PlaybackStartSource} */
 		startSource: 'surah_row',
+		/** @type {import('./events.js').StartPage} */
+		startPage: 'qari_page',
 		repeat: false,
 		shuffle: false,
+		loopNumber: 1,
 		...initialState
 	}
 
@@ -122,10 +127,12 @@ const createControllerHarness = (initialState = {}) => {
 			audioFormat: state.audioFormat,
 			streamDefault: state.streamDefault,
 			startSource: state.startSource,
+			startPage: state.startPage,
 			playbackSpeed: getPlaybackSpeed(state.playbackRate),
 			trackDurationSec: state.duration,
 			repeat: state.repeat,
 			shuffle: state.shuffle,
+			loopNumber: state.loopNumber,
 			isBackground: mockDoc.visibilityState === 'hidden',
 			audioTimeSeconds: state.currentTime
 		}),
@@ -178,10 +185,12 @@ test('calculates listening duration, range, and start/end positions from audio t
 			audioFormat: 'opus',
 			streamDefault: 'auto',
 			startSource: 'surah_row',
+			startPage: 'qari_page',
 			playbackSpeed: '1x',
 			trackDurationSec: 3600,
 			repeat: false,
 			shuffle: false,
+			loopNumber: 1,
 			isBackground: false,
 			durationSeconds: 30,
 			startPositionSec: 10,
@@ -260,7 +269,7 @@ test('carries fractional seconds across checkpoints so 5 minutes played equals 3
 	}
 })
 
-test('carries fractional seconds across Repeat loops and emits flush_reason=loop', () => {
+test('carries fractional seconds across Repeat loops and emits flush_reason=loop with loopNumber', () => {
 	const h = createControllerHarness({
 		surahId: 108,
 		surahName: 'Al-Kawthar (The Abundance)',
@@ -270,7 +279,8 @@ test('carries fractional seconds across Repeat loops and emits flush_reason=loop
 	})
 	try {
 		// 5 loops of 12.8s = 64.0s total
-		for (let i = 0; i < 5; i++) {
+		for (let i = 1; i <= 5; i++) {
+			h.state.loopNumber = i
 			h.state.playing = true
 			h.state.currentTime = 0
 			h.controller.onPlay()
@@ -280,6 +290,10 @@ test('carries fractional seconds across Repeat loops and emits flush_reason=loop
 
 		assert.equal(h.logged.length, 5)
 		assert.ok(h.logged.every((e) => e.flushReason === 'loop'))
+		assert.deepEqual(
+			h.logged.map((e) => e.loopNumber),
+			[1, 2, 3, 4, 5]
+		)
 		assert.deepEqual(
 			h.logged.map((e) => e.durationSeconds),
 			[12, 13, 13, 13, 13]

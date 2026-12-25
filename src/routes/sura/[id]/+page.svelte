@@ -14,7 +14,7 @@
 			onclick={() =>
 	trackSurahReadClick({
 		surahId: data.surah.id,
-		startSource: 'surah_page'
+		startPage: 'surah_page'
 	})}
 		>
 			<Book size={18} class="relative top-[1px] pr-[8px]" aria-hidden="true" />
@@ -80,7 +80,7 @@
 		qariName: t.qariName,
 		surahId: t.surahId,
 		surahName: t.surahTitle,
-		startSource: 'surah_page'
+		startPage: 'surah_page'
 	})}
 						>
 							<Download
@@ -145,8 +145,9 @@ const play = (index) => {
 		qariName: track.qariName,
 		surahId: track.surahId,
 		surahName: track.surahTitle,
-		startSource: 'surah_page'
+		startSource: 'qari_row',
+		startPage: 'surah_page'
 	})
-	setQueue(queue, index, true, 'surah_page')
+	setQueue(queue, index, true, 'qari_row', 'surah_page')
 }
 </script>
