@@ -1,8 +1,9 @@
 import { get, writable } from 'svelte/store'
 
 /** @typedef {import('$lib/analytics/events.js').PlaybackStartSource} PlaybackStartSource */
+/** @typedef {import('$lib/analytics/events.js').StartPage} StartPage */
 /** @typedef {{ key: string, src: string, title: string, qariId?: number, surahId?: number, surahAyahCount?: number, qariName?: string, surahTitle?: string, sectionId?: number, sectionName?: string, duration?: number, downloadHref?: string, readHref?: string }} Track */
-/** @typedef {{ queue: Track[], index: number, playing: boolean, repeat: boolean, random: boolean, currentTime: number, duration: number, startSource?: PlaybackStartSource, playSeq: number }} PlayerState */
+/** @typedef {{ queue: Track[], index: number, playing: boolean, repeat: boolean, random: boolean, currentTime: number, duration: number, startSource?: PlaybackStartSource, startPage?: StartPage, playSeq: number }} PlayerState */
 
 /** @type {import('svelte/store').Writable<PlayerState>} */
 export const player = writable({
@@ -14,6 +15,7 @@ export const player = writable({
 	currentTime: 0,
 	duration: 0,
 	startSource: undefined,
+	startPage: undefined,
 	playSeq: 0
 })
 
@@ -22,8 +24,15 @@ export const player = writable({
  * @param {number} [index]
  * @param {boolean} [autoplay]
  * @param {PlaybackStartSource} [startSource]
+ * @param {StartPage} [startPage]
  */
-export const setQueue = (queue, index = 0, autoplay = true, startSource = undefined) => {
+export const setQueue = (
+	queue,
+	index = 0,
+	autoplay = true,
+	startSource = undefined,
+	startPage = undefined
+) => {
 	player.update((state) => ({
 		...state,
 		queue,
@@ -32,6 +41,7 @@ export const setQueue = (queue, index = 0, autoplay = true, startSource = undefi
 		currentTime: 0,
 		duration: 0,
 		startSource,
+		startPage,
 		playSeq: state.playSeq + 1
 	}))
 }
@@ -118,8 +128,9 @@ export const previous = (startSource = 'previous_button') => {
 /**
  * @param {Track} track
  * @param {PlaybackStartSource} [startSource]
+ * @param {StartPage} [startPage]
  */
-export const playTrack = (track, startSource = 'surah_row') => {
+export const playTrack = (track, startSource = 'surah_row', startPage = undefined) => {
 	const state = get(player)
 	const index = state.queue.findIndex((t) => t.key === track.key)
 	if (index === -1) return
@@ -130,6 +141,7 @@ export const playTrack = (track, startSource = 'surah_row') => {
 		currentTime: 0,
 		duration: 0,
 		startSource,
+		startPage: startPage ?? s.startPage,
 		playSeq: s.playSeq + 1
 	}))
 }

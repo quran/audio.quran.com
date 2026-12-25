@@ -22,6 +22,17 @@ const ACTIVATION_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'scroll']
 const EMAIL_REGEX = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi
 const GTAG_SCRIPT_SELECTOR = 'script[data-qaudio-gtag="true"]'
 
+/**
+ * Monotonic tracking schema/implementation version attached to every GA4 event
+ * (including `page_view` and automatic GA4 events via `gtag('set', ...)`), so
+ * downstream queries can separate new releases from long-lived browser tabs.
+ *
+ * Bump by 1 whenever event names, parameters, or tracking semantics change:
+ * - v1: Dec 26, 2026 — `not_found` missing-file error_type, `start_source`/`start_page`
+ *       split, `tracking_version` on all events, and `loop_number` on `audio_listening_time`.
+ */
+export const TRACKING_VERSION = 1
+
 /** @type {AnalyticsConfig} */
 let activeConfig = { enabled: false }
 let initialized = false
@@ -205,7 +216,8 @@ const emitPageView = (payload) => {
 		page_location: payload.pageLocation,
 		page_title: payload.pageTitle,
 		...(payload.pageReferrer ? { page_referrer: payload.pageReferrer } : {}),
-		page_type: payload.pageType
+		page_type: payload.pageType,
+		tracking_version: TRACKING_VERSION
 	})
 }
 
@@ -234,8 +246,9 @@ const loadGtag = () => {
 	}
 
 	// Set send_page_view=false globally BEFORE gtag('js', ...) so Google Tag's
-	// automatic __gct container config on gtm.js does not emit an extra page_view.
-	window.gtag('set', { send_page_view: false })
+	// automatic __gct container config on gtm.js does not emit an extra page_view,
+	// and attach tracking_version so automatic GA4 events carry it too.
+	window.gtag('set', { send_page_view: false, tracking_version: TRACKING_VERSION })
 	window.gtag('js', new Date())
 	window.gtag('config', measurementId, {
 		send_page_view: false,
@@ -383,7 +396,10 @@ export const logEvent = (eventName, params) => {
 		return
 	}
 
-	const sanitized = sanitizeParams(params)
+	const sanitized = {
+		...sanitizeParams(params),
+		tracking_version: TRACKING_VERSION
+	}
 
 	if (gtagLoaded && typeof window.gtag === 'function') {
 		window.gtag('event', eventName, sanitized)

@@ -165,7 +165,7 @@
 	trackSurahReadClick({
 		qariId: t.qariId,
 		surahId: t.surahId,
-		startSource: 'qari_page'
+		startPage: 'qari_page'
 	})}
 								>
 									<Book
@@ -186,7 +186,7 @@
 		qariName: t.qariName,
 		surahId: t.surahId,
 		surahName: t.surahTitle,
-		startSource: 'qari_page'
+		startPage: 'qari_page'
 	})}
 								>
 									<Download
@@ -387,7 +387,7 @@ const toggleShuffle = () => {
 
 	toggleRandom()
 	const index = Math.floor(Math.random() * queue.length)
-	if (queue[index]) setQueue(flatQueue, queue[index].startIndex, true, 'shuffle_play')
+	if (queue[index]) setQueue(flatQueue, queue[index].startIndex, true, 'shuffle_play', 'qari_page')
 }
 
 const play = (index) => {
@@ -398,8 +398,9 @@ const play = (index) => {
 		qariName: track.qariName,
 		surahId: track.surahId,
 		surahName: track.surahTitle,
-		startSource: 'qari_page'
+		startSource: 'surah_row',
+		startPage: 'qari_page'
 	})
-	setQueue(flatQueue, track.startIndex, true, 'surah_row')
+	setQueue(flatQueue, track.startIndex, true, 'surah_row', 'qari_page')
 }
 </script>

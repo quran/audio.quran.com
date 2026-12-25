@@ -147,6 +147,22 @@ export const formatSurahName = (surah) => {
 }
 
 /**
+ * Button or playback trigger that initiated playback.
+ * @typedef {'surah_row' | 'qari_row' | 'shuffle_play' | 'auto_next' | 'next_button' | 'previous_button' | 'repeat'} PlaybackStartSource
+ */
+
+/**
+ * Page where the user initiated playback or clicked play/read/download.
+ * @typedef {'qari_page' | 'surah_page' | 'download_page' | 'stream_page'} StartPage
+ */
+
+/**
+ * @typedef {'network' | 'decode' | 'src_not_supported' | 'not_found' | 'aborted' | 'autoplay_blocked' | 'unknown'} AudioPlaybackErrorType
+ */
+
+const AUDIO_ERROR_PROBE_TIMEOUT_MS = 4000
+
+/**
  * Classify an HTMLMediaElement MediaError (or offline condition) into a stable error_type.
  *
  * @param {{ code?: number } | null | undefined} mediaError
@@ -170,15 +186,99 @@ export const getMediaErrorType = (mediaError, isOffline = false) => {
 }
 
 /**
- * @param {{ qariId?: number, qariName?: string, surahId?: number, surahName?: string, startSource: 'qari_page' | 'surah_page' }} params
+ * Map an HTTP status from a HEAD probe on a failed audio URL to an error_type.
+ *
+ * @param {number} status
+ * @returns {'not_found' | 'network' | 'src_not_supported'}
  */
-export const trackSurahPlayClick = ({ qariId, qariName, surahId, surahName, startSource }) => {
+export const getHttpAudioErrorType = (status) => {
+	if (status === 404 || status === 410) return 'not_found'
+	if (status >= 500 || status === 408 || status === 429) return 'network'
+	return 'src_not_supported'
+}
+
+/**
+ * Resolve a MediaError into an analytics error_type, probing HTTP status via HEAD
+ * when the browser reports MEDIA_ERR_SRC_NOT_SUPPORTED (code 4) while online so
+ * missing audio files (HTTP 404/410) are classified as `not_found` instead of
+ * `src_not_supported`.
+ *
+ * @param {{
+ *   mediaError: { code?: number } | null | undefined,
+ *   src?: string,
+ *   isOffline?: boolean,
+ *   fetchFn?: typeof fetch,
+ *   timeoutMs?: number,
+ *   signal?: AbortSignal
+ * }} options
+ * @returns {Promise<{ errorType: 'network' | 'decode' | 'src_not_supported' | 'not_found' | 'aborted' | 'unknown', httpStatus?: number }>}
+ */
+export const resolveMediaError = async ({
+	mediaError,
+	src,
+	isOffline = false,
+	fetchFn = typeof fetch === 'function' ? fetch : undefined,
+	timeoutMs = AUDIO_ERROR_PROBE_TIMEOUT_MS,
+	signal
+}) => {
+	const baseType = getMediaErrorType(mediaError, isOffline)
+	if (baseType !== 'src_not_supported' || !src || !fetchFn) {
+		return { errorType: baseType }
+	}
+
+	const controller = typeof AbortController === 'function' ? new AbortController() : null
+	const onExternalAbort = () => controller?.abort()
+	if (signal) {
+		if (signal.aborted) controller?.abort()
+		else signal.addEventListener('abort', onExternalAbort, { once: true })
+	}
+
+	const timerId =
+		controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null
+
+	try {
+		const response = await fetchFn(src, {
+			method: 'HEAD',
+			...(controller ? { signal: controller.signal } : {})
+		})
+		const status =
+			typeof response?.status === 'number' && Number.isFinite(response.status)
+				? response.status
+				: undefined
+		if (status === undefined) return { errorType: baseType }
+		return {
+			errorType: getHttpAudioErrorType(status),
+			httpStatus: status
+		}
+	} catch {
+		if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+			return { errorType: 'network' }
+		}
+		return { errorType: baseType }
+	} finally {
+		if (timerId !== null) clearTimeout(timerId)
+		if (signal) signal.removeEventListener('abort', onExternalAbort)
+	}
+}
+
+/**
+ * @param {{ qariId?: number, qariName?: string, surahId?: number, surahName?: string, startSource: 'surah_row' | 'qari_row', startPage: 'qari_page' | 'surah_page' }} params
+ */
+export const trackSurahPlayClick = ({
+	qariId,
+	qariName,
+	surahId,
+	surahName,
+	startSource,
+	startPage
+}) => {
 	logButtonClick(ANALYTICS_EVENTS.SURAH_PLAY_CLICKED, {
 		qari_id: qariId,
 		qari_name: qariName,
 		surah_id: surahId,
 		surah_name: surahName,
-		start_source: startSource
+		start_source: startSource,
+		start_page: startPage
 	})
 }
 
@@ -237,13 +337,13 @@ export const trackSurahOtherQarisClick = ({ qariId, surahId }) => {
 }
 
 /**
- * @param {{ qariId?: number, surahId?: number, startSource: 'qari_page' | 'surah_page' }} params
+ * @param {{ qariId?: number, surahId?: number, startPage: 'qari_page' | 'surah_page' }} params
  */
-export const trackSurahReadClick = ({ qariId, surahId, startSource }) => {
+export const trackSurahReadClick = ({ qariId, surahId, startPage }) => {
 	logButtonClick(ANALYTICS_EVENTS.SURAH_READ_CLICKED, {
 		qari_id: qariId,
 		surah_id: surahId,
-		start_source: startSource
+		start_page: startPage
 	})
 }
 
@@ -259,15 +359,15 @@ export const trackSurahQariLinkClick = ({ surahId, qariId, qariName }) => {
 }
 
 /**
- * @param {{ qariId?: number, qariName?: string, surahId?: number, surahName?: string, startSource: 'qari_page' | 'surah_page' | 'download_page' | 'stream_page' }} params
+ * @param {{ qariId?: number, qariName?: string, surahId?: number, surahName?: string, startPage: StartPage }} params
  */
-export const trackAudioDownloadClick = ({ qariId, qariName, surahId, surahName, startSource }) => {
+export const trackAudioDownloadClick = ({ qariId, qariName, surahId, surahName, startPage }) => {
 	logButtonClick(ANALYTICS_EVENTS.AUDIO_DOWNLOAD_CLICKED, {
 		qari_id: qariId,
 		qari_name: qariName,
 		surah_id: surahId,
 		surah_name: surahName,
-		start_source: startSource
+		start_page: startPage
 	})
 }
 
@@ -357,10 +457,6 @@ export const trackAudioPlayerRepeatChange = ({ currentValue, newValue, qariId, s
 }
 
 /**
- * @typedef {'surah_row' | 'shuffle_play' | 'auto_next' | 'next_button' | 'previous_button' | 'surah_page' | 'repeat'} PlaybackStartSource
- */
-
-/**
  * @param {{
  *   qariId?: number,
  *   qariName?: string,
@@ -368,6 +464,7 @@ export const trackAudioPlayerRepeatChange = ({ currentValue, newValue, qariId, s
  *   surahName?: string,
  *   range?: string,
  *   startSource?: PlaybackStartSource,
+ *   startPage?: StartPage,
  *   playbackSpeed?: string,
  *   repeat?: boolean,
  *   loopNumber?: number,
@@ -382,6 +479,7 @@ export const trackAudioPlaybackStarted = ({
 	surahName,
 	range,
 	startSource,
+	startPage,
 	playbackSpeed = '1x',
 	repeat = false,
 	loopNumber = 1,
@@ -396,6 +494,7 @@ export const trackAudioPlaybackStarted = ({
 		surah_name: surahName,
 		range,
 		start_source: startSource,
+		start_page: startPage,
 		playback_speed: playbackSpeed || '1x',
 		repeat,
 		repeat_range_count: repeat ? -1 : 1,
@@ -446,7 +545,8 @@ export const trackAudioPlaybackCompleted = ({
 
 /**
  * @param {{
- *   errorType: 'network' | 'decode' | 'src_not_supported' | 'aborted' | 'autoplay_blocked' | 'unknown',
+ *   errorType: AudioPlaybackErrorType,
+ *   httpStatus?: number,
  *   qariId?: number,
  *   qariName?: string,
  *   surahId?: number,
@@ -458,6 +558,7 @@ export const trackAudioPlaybackCompleted = ({
  */
 export const trackAudioPlaybackFailed = ({
 	errorType,
+	httpStatus,
 	qariId,
 	qariName,
 	surahId,
@@ -468,6 +569,7 @@ export const trackAudioPlaybackFailed = ({
 }) => {
 	logEvent(ANALYTICS_EVENTS.AUDIO_PLAYBACK_FAILED, {
 		error_type: errorType,
+		http_status: httpStatus,
 		qari_id: qariId,
 		qari_name: qariName,
 		surah_id: surahId,
@@ -530,11 +632,13 @@ export const getAudioType = (sectionId) => (sectionId === 4 ? 'translation_audio
  *   audioFormat?: 'opus' | 'mp3',
  *   streamDefault?: string,
  *   startSource?: PlaybackStartSource,
+ *   startPage?: StartPage,
  *   startPositionSec?: number,
  *   endPositionSec?: number,
  *   trackDurationSec?: number,
  *   repeat?: boolean,
  *   shuffle?: boolean,
+ *   loopNumber?: number,
  *   isBackground?: boolean,
  *   flushReason?: string
  * }} params
@@ -552,11 +656,13 @@ export const trackAudioListeningTime = ({
 	audioFormat,
 	streamDefault,
 	startSource,
+	startPage,
 	startPositionSec,
 	endPositionSec,
 	trackDurationSec,
 	repeat,
 	shuffle,
+	loopNumber,
 	isBackground,
 	flushReason
 }) => {
@@ -594,6 +700,7 @@ export const trackAudioListeningTime = ({
 		audio_format: audioFormat,
 		stream_default: streamDefault,
 		start_source: startSource,
+		start_page: startPage,
 		start_position_sec:
 			typeof startPositionSec === 'number' &&
 			Number.isFinite(startPositionSec) &&
@@ -605,6 +712,7 @@ export const trackAudioListeningTime = ({
 		progress_percent: progressPercent,
 		repeat,
 		shuffle,
+		loop_number: loopNumber,
 		is_background: isBackground,
 		flush_reason: flushReason
 	})

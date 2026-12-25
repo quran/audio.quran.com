@@ -24,6 +24,7 @@ export const MAX_EVENT_DURATION_SECONDS = 60
 
 /**
  * @typedef {import('./events.js').PlaybackStartSource} PlaybackStartSource
+ * @typedef {import('./events.js').StartPage} StartPage
  */
 
 /**
@@ -42,10 +43,12 @@ export const MAX_EVENT_DURATION_SECONDS = 60
  *   audioFormat: 'opus' | 'mp3',
  *   streamDefault?: string,
  *   startSource?: PlaybackStartSource,
+ *   startPage?: StartPage,
  *   playbackSpeed: string,
  *   trackDurationSec?: number,
  *   repeat?: boolean,
  *   shuffle?: boolean,
+ *   loopNumber?: number,
  *   isBackground?: boolean
  * }} AudioListeningMeta
  */
@@ -112,10 +115,12 @@ const extractMeta = (snapshot) => ({
 	audioFormat: snapshot.audioFormat,
 	streamDefault: snapshot.streamDefault,
 	startSource: snapshot.startSource,
+	startPage: snapshot.startPage,
 	playbackSpeed: snapshot.playbackSpeed,
 	trackDurationSec: snapshot.trackDurationSec,
 	repeat: snapshot.repeat,
 	shuffle: snapshot.shuffle,
+	loopNumber: snapshot.loopNumber,
 	isBackground: snapshot.isBackground
 })
 
