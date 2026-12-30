@@ -1,5 +1,6 @@
-const API_ORIGIN = process.env.API_ORIGIN
-const api = (path) => (API_ORIGIN ? new URL(`/api${path}`, API_ORIGIN) : `/api${path}`)
+import { buildApiUrl } from '$lib/server/api-url.js'
+
+const api = (path) => buildApiUrl(path)
 
 /** @type {import('./$types').PageServerLoad} */
 export async function load({ params, fetch, parent }) {
