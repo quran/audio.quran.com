@@ -1,7 +1,7 @@
 import { safeLoadAnalyticsConfig } from '$lib/server/analytics-config.js'
+import { buildApiUrl } from '$lib/server/api-url.js'
 
-const API_ORIGIN = process.env.API_ORIGIN
-const api = (path) => (API_ORIGIN ? new URL(`/api${path}`, API_ORIGIN) : `/api${path}`)
+const api = (path) => buildApiUrl(path)
 const analyticsConfig = safeLoadAnalyticsConfig()
 
 const normalize = (value, allowed, fallback) => {
