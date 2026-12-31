@@ -28,6 +28,7 @@
 
 <script>
 import BrandHeader from '$lib/BrandHeader.svelte'
+import { audioFileUrl, resolveFileName } from '$lib/audio-files.js'
 import { formatSurahName, trackAudioDownloadClick } from '$lib/analytics/events.js'
 
 /** @type {{ audioFile: any, qaris: any[], surahs: any[], source?: 'download_page' | 'stream_page' }} */
@@ -41,6 +42,6 @@ let surah = $derived(surahById[audioFile?.surah_id])
 
 let ok = $derived(!!(qari && surah))
 let mp3Href = $derived(
-	ok ? `https://download.quranicaudio.com/quran/${qari.relative_path}${audioFile.file_name}` : ''
+	ok ? audioFileUrl(qari.relative_path, resolveFileName(qari.relative_path, audioFile)) : ''
 )
 </script>
