@@ -7,16 +7,6 @@ const api = (path) => (API_ORIGIN ? new URL(`/api${path}`, API_ORIGIN) : `/api${
 let allQariFilesPromise = null
 let allQariFilesExpiresAt = 0
 
-const fetchJson = async (fetchFn, url) => {
-	try {
-		const response = await fetchFn(url)
-		if (!response.ok) return null
-		return await response.json()
-	} catch {
-		return null
-	}
-}
-
 const mapWithConcurrency = async (items, limit, fn) => {
 	const results = Array.from({ length: items.length })
 	let nextIndex = 0
@@ -36,8 +26,9 @@ const loadSurahFilesFallback = async (fetch, qaris, surahId) => {
 	if (!allQariFilesPromise || Date.now() >= allQariFilesExpiresAt) {
 		allQariFilesExpiresAt = Date.now() + 5 * 60 * 1000
 		allQariFilesPromise = mapWithConcurrency(qaris, 8, async (qari) => {
-			const files = await fetchJson(fetch, api(`/qaris/${qari.id}/audio_files/mp3`))
-			return Array.isArray(files) ? files : []
+			const response = await fetch(api(`/qaris/${qari.id}/audio_files/mp3`))
+			if (!response.ok) throw new Error(`Could not load audio files for qari ${qari.id}`)
+			return response.json()
 		})
 			.then((results) => results.flat())
 			.catch((error) => {
@@ -60,9 +51,13 @@ export async function load({ params, fetch, parent }) {
 	const surah = surahs.find((s) => s.id === id)
 	if (!surah) throw redirect(302, '/')
 
-	let files = await fetchJson(fetch, api(`/surahs/${id}/audio_files/mp3`))
-	if (!Array.isArray(files)) {
+	const response = await fetch(api(`/surahs/${id}/audio_files/mp3`))
+	let files
+	if (response.status === 404) {
 		files = await loadSurahFilesFallback(fetch, qaris, id)
+	} else {
+		if (!response.ok) throw new Error(`Could not load audio files for surah ${id}`)
+		files = await response.json()
 	}
 
 	return { id, surah, qaris, files }
