@@ -36,9 +36,10 @@
 			class="mt-[14px] inline-flex items-center rounded-full border border-[#e7e7e7] bg-transparent
 				px-[18px] py-[8px] text-[14px] text-white hover:bg-[rgba(255,255,255,0.12)]"
 			type="button"
+			aria-pressed={shuffleActive}
 			onclick={toggleShuffle}
 		>
-			{#if $player.random}
+			{#if shuffleActive}
 				<Square size={18} class="relative top-[1px] pr-[8px]" aria-hidden="true" />
 			{:else}
 				<Shuffle size={18} class="relative top-[1px] pr-[8px]" aria-hidden="true" />
@@ -372,20 +373,27 @@ const toggleRelated = () => {
 	})
 }
 
+const shuffleActive = $derived(
+	$player.random &&
+		$player.startPage === 'qari_page' &&
+		$player.queue[$player.index]?.qariId === data.id
+)
+
 const toggleShuffle = () => {
-	const nextEnabled = !$player.random
+	if (!queue.length) return
+	const nextEnabled = !shuffleActive
 	trackQariShufflePlay({
 		qariId: data.qari?.id ?? data.id,
 		qariName: data.qari?.name,
 		enabled: nextEnabled
 	})
 
-	if ($player.random) {
+	if (shuffleActive) {
 		toggleRandom()
 		return
 	}
 
-	toggleRandom()
+	if (!$player.random) toggleRandom()
 	const index = Math.floor(Math.random() * queue.length)
 	if (queue[index]) setQueue(flatQueue, queue[index].startIndex, true, 'shuffle_play', 'qari_page')
 }
