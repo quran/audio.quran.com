@@ -139,7 +139,7 @@
 						<div
 							class="pointer-events-none relative hidden w-[50%] items-center justify-end md:flex"
 						>
-							<div class="flex justify-end gap-[5px]">
+							<div class="flex flex-wrap justify-end gap-[5px]">
 								<a
 									class="{pillBase} {isActive(t) ? 'visible' : ''} pointer-events-auto"
 									href={resolve('/sura/[id]', { id: String(t.surahId) })}
@@ -175,12 +175,14 @@
 									/>
 									Read
 								</a>
-								<a
-									class="{pillBase} {isActive(t) ? 'visible' : ''} pointer-events-auto"
-									{...{ href: t.downloadHref }}
-									target="_blank"
-									rel="noreferrer"
-									onclick={() =>
+								{#each t.downloadLinks as link (link.key)}
+									<a
+										class="{pillBase} {isActive(t) ? 'visible' : ''} pointer-events-auto"
+										{...{ href: link.href }}
+										target="_blank"
+										rel="noreferrer"
+										aria-label={link.ariaLabel}
+										onclick={() =>
 	trackAudioDownloadClick({
 		qariId: t.qariId,
 		qariName: t.qariName,
@@ -188,14 +190,15 @@
 		surahName: t.surahTitle,
 		startPage: 'qari_page'
 	})}
-								>
-									<Download
-										size={16}
-										class="relative top-[2px] mr-[6px] inline-block"
-										aria-hidden="true"
-									/>
-									Download
-								</a>
+									>
+										<Download
+											size={16}
+											class="relative top-[2px] mr-[6px] inline-block"
+											aria-hidden="true"
+										/>
+										{link.label}
+									</a>
+								{/each}
 							</div>
 						</div>
 
@@ -234,6 +237,7 @@
 import { Book, CirclePlay, Download, Network, Shuffle, Square, Users } from '@lucide/svelte'
 import { player, setQueue, toggleRandom } from '../../../stores/audio.js'
 import { resolve } from '$app/paths'
+import { audioFileUrl, groupAudioFilesBySurah, resolveFileName } from '$lib/audio-files.js'
 import {
 	formatSurahName,
 	trackAudioDownloadClick,
@@ -254,36 +258,28 @@ let sectionName = $derived(
 )
 let relatedOpen = $state(false)
 
-const partNumber = (fileName) => Number(fileName.match(/\[part_(\d+)_of_\d+\]/)?.[1]) || 0
-const pad3 = (n) => String(n).padStart(3, '0')
 const pillBase =
 	'invisible inline-block h-[35px] min-w-[121px] whitespace-nowrap rounded-full border border-[#e7e7e7] ' +
 	'px-[12px] text-center leading-[31px] text-brand no-underline hover:bg-brand hover:text-white ' +
 	'md:group-hover:visible'
 
 let surahGroups = $derived.by(() => {
-	const bySurah = Object.create(null)
-	for (const f of data.files) {
-		if (!f.surah_id) continue
-		const existing = bySurah[f.surah_id]
-		if (existing) existing.push(f)
-		else bySurah[f.surah_id] = [f]
-	}
-
-	const groups = []
+	const relativePath = data.qari?.relative_path ?? ''
 	let startIndex = 0
-	for (const surahId of Object.keys(bySurah)
-		.map(Number)
-		.sort((a, b) => a - b)) {
-		const sorted = [...bySurah[surahId]].sort(
-			(a, b) =>
-				partNumber(a.file_name) - partNumber(b.file_name) || a.file_name.localeCompare(b.file_name)
-		)
-		const duration = Math.max(...sorted.map((f) => Number(f.format?.duration) || 0))
-		groups.push({ surahId, files: sorted, startIndex, duration })
-		startIndex += sorted.length
-	}
-	return groups
+	return groupAudioFilesBySurah(data.files).map(({ surahId, files }) => {
+		const resolvedFiles = files.map((f) => {
+			const fileName = resolveFileName(relativePath, f)
+			return {
+				...f,
+				fileName,
+				src: audioFileUrl(relativePath, fileName)
+			}
+		})
+		const duration = Math.max(...resolvedFiles.map((f) => Number(f.format?.duration) || 0))
+		const group = { surahId, files: resolvedFiles, startIndex, duration }
+		startIndex += resolvedFiles.length
+		return group
+	})
 })
 
 let flatQueue = $derived(
@@ -292,7 +288,6 @@ let flatQueue = $derived(
 			const s = surahById[f.surah_id]
 			const simple = s?.name?.simple || `Surah ${f.surah_id}`
 			const surahTitle = formatSurahName(s) ?? simple
-			const src = `https://download.quranicaudio.com/quran/${data.qari.relative_path}${f.file_name}`
 			return {
 				key: `qari:${data.id}:${f.surah_id}:${f.file_name}`,
 				surahId: f.surah_id,
@@ -301,7 +296,7 @@ let flatQueue = $derived(
 				qariName: data.qari.name,
 				sectionId: data.qari.section_id ?? undefined,
 				sectionName,
-				src,
+				src: f.src,
 				surahTitle,
 				title: `${data.qari.name} ${surahTitle}`,
 				duration: Number(f.format?.duration) || 0,
@@ -332,14 +327,24 @@ let queue = $derived(
 		const s = surahById[g.surahId]
 		const simple = s?.name?.simple || `Surah ${g.surahId}`
 		const surahTitle = formatSurahName(s) ?? simple
-		const mp3Href = `https://download.quranicaudio.com/quran/${data.qari.relative_path}${pad3(g.surahId)}.mp3`
+		const partCount = g.files.length
+		const downloadLinks = g.files.map((f, index) => ({
+			key: `${f.id ?? f.file_name}:${index}`,
+			href: f.src,
+			fileName: f.fileName,
+			label: partCount > 1 ? `Download ${index + 1}/${partCount}` : 'Download',
+			ariaLabel:
+				partCount > 1
+					? `Download ${surahTitle} part ${index + 1} of ${partCount}`
+					: `Download ${surahTitle}`
+		}))
 		return {
 			key: `qari:${data.id}:${g.surahId}`,
 			surahId: g.surahId,
 			qariId: data.id,
 			qariName: data.qari.name,
 			startIndex: g.startIndex,
-			downloadHref: mp3Href,
+			downloadLinks,
 			readHref: `https://www.quran.com/${g.surahId}`,
 			surahTitle,
 			title: `${data.qari.name} ${surahTitle}`,
