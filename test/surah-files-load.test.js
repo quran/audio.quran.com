@@ -4,38 +4,33 @@ import { load } from '../src/routes/sura/[id]/+page.server.js'
 
 const loadPage = /** @type {any} */ (load)
 
-test('surah files fallback only on missing endpoint and retries failed reciter requests', async () => {
+test('surah pages share a five-minute cache of per-reciter files and retry failed loads', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'] })
 	const qaris = [{ id: 1 }, { id: 2 }]
-	const parent = async () => ({ qaris, surahs: [{ id: 33 }] })
-	const params = { id: '33' }
-	let qariRequests = 0
+	const parent = async () => ({ qaris, surahs: [{ id: 33 }, { id: 46 }] })
+	let requests = 0
+	let fail = true
 	const fetch = async (url) => {
-		const path = String(url)
-		if (path.includes('/surahs/')) return new Response(null, { status: 404 })
-		qariRequests += 1
-		if (path.includes('/qaris/2/') && qariRequests <= 2) {
-			return new Response(null, { status: 503 })
-		}
-		return Response.json([{ qari_id: Number(path.match(/qaris\/(\d+)/)?.[1]), surah_id: 33 }])
+		const reciter = String(url).match(/\/api\/qaris\/(\d+)\/audio_files\/mp3$/)
+		assert.ok(reciter, `Unexpected API request: ${url}`)
+		const qari_id = Number(reciter[1])
+		requests++
+		if (qari_id === 2 && fail) return new Response(null, { status: 503 })
+		return Response.json([{ qari_id, surah_id: qari_id === 1 ? 33 : 46 }])
 	}
+	const loadSurah = (id) => loadPage({ params: { id }, parent, fetch })
 
-	await assert.rejects(loadPage({ params, parent, fetch }), /qari 2/)
-	const result = await loadPage({ params, parent, fetch })
-	assert.deepEqual(
-		result.files.map((file) => file.qari_id),
-		[1, 2]
-	)
-	assert.equal(qariRequests, 4)
-})
+	await assert.rejects(loadSurah('33'), /qari 2/)
+	fail = false
+	const [first, second] = await Promise.all([loadSurah('33'), loadSurah('46')])
+	assert.deepEqual(first.files, [{ qari_id: 1, surah_id: 33 }])
+	assert.deepEqual(second.files, [{ qari_id: 2, surah_id: 46 }])
+	assert.equal(requests, 4)
 
-test('a failed surah API request does not trigger the fallback', async () => {
-	const fetch = async () => new Response(null, { status: 503 })
-	await assert.rejects(
-		loadPage({
-			params: { id: '33' },
-			parent: async () => ({ qaris: [{ id: 1 }], surahs: [{ id: 33 }] }),
-			fetch
-		}),
-		/surah 33/
-	)
+	t.mock.timers.tick(5 * 60 * 1000 - 1)
+	await loadSurah('46')
+	assert.equal(requests, 4)
+	t.mock.timers.tick(1)
+	await loadSurah('46')
+	assert.equal(requests, 6)
 })

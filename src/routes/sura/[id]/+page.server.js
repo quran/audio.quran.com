@@ -20,9 +20,8 @@ const mapWithConcurrency = async (items, limit, fn) => {
 	return results
 }
 
-// The development proxy and older API deployments don't have the surah-files
-// endpoint yet. Build the same result from the per-qari endpoint as a fallback.
-const loadSurahFilesFallback = async (fetch, qaris, surahId) => {
+// Share the per-reciter requests across surah pages and concurrent visitors.
+const loadSurahFiles = async (fetch, qaris, surahId) => {
 	if (!allQariFilesPromise || Date.now() >= allQariFilesExpiresAt) {
 		allQariFilesExpiresAt = Date.now() + 5 * 60 * 1000
 		allQariFilesPromise = mapWithConcurrency(qaris, 8, async (qari) => {
@@ -51,14 +50,7 @@ export async function load({ params, fetch, parent }) {
 	const surah = surahs.find((s) => s.id === id)
 	if (!surah) throw redirect(302, '/')
 
-	const response = await fetch(api(`/surahs/${id}/audio_files/mp3`))
-	let files
-	if (response.status === 404) {
-		files = await loadSurahFilesFallback(fetch, qaris, id)
-	} else {
-		if (!response.ok) throw new Error(`Could not load audio files for surah ${id}`)
-		files = await response.json()
-	}
+	const files = await loadSurahFiles(fetch, qaris, id)
 
 	return { id, surah, qaris, files }
 }
